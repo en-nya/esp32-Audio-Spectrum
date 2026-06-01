@@ -23,12 +23,16 @@ constexpr int MARGIN_L = 16;
 constexpr int MARGIN_R = 16;
 constexpr int MARGIN_T = 16;
 
-constexpr int FFT_SIZE = 1024;
+constexpr int FFT_SIZE = 2048;
 constexpr int BANDS = 32;
 constexpr int SAMPLE_RATE = 44100;
 constexpr float FFT_NORM = 1.0f / 32768.0f;
 constexpr float WINDOW_GAIN = 0.54f;
 constexpr float FFT_SCALE = 2.0f / (FFT_SIZE * WINDOW_GAIN);
+constexpr int SNAPSHOT_HOP = FFT_SIZE / 4;
+constexpr int RING_FRAMES = FFT_SIZE + SNAPSHOT_HOP;
+constexpr float HF_TILT_START_HZ = 2000.0f;
+constexpr float HF_TILT_DB_PER_OCT = 1.5f;
 
 static const float centers[BANDS] = {
     50.0f, 63.0f, 80.0f, 100.0f,
@@ -67,11 +71,14 @@ constexpr size_t FONT_CACHE_SLOTS = 96;
 constexpr size_t FONT_CACHE_MAX_BITMAP = 96;
 constexpr int SPACE_ADVANCE = 6;
 constexpr int TEXT_PAD_X = 2;
-constexpr int TEXT_SCROLL_GAP = 24;
+constexpr int UNKNOWN_GLYPH_ADVANCE = 8;
+constexpr int TEXT_SCROLL_GAP = 10;
 constexpr uint16_t TEXT_RENDER_W = 1536;
 constexpr uint16_t TEXT_RENDER_H = 24;
+constexpr uint32_t META_SCROLL_INTERVAL_MS = 60;
+constexpr uint32_t META_SCROLL_INTERVAL_DUAL_MS = 85;
 
-constexpr float PEAK_DROP_PER_FRAME = 0.7f;
+constexpr float PEAK_DROP_PER_FRAME = 0.5f;
 constexpr float ATTACK_PER_FRAME = 3.5f;
 constexpr float RELEASE_PER_FRAME = 1.1f;
 
@@ -98,12 +105,13 @@ Preferences prefs;
 
 float vReal[FFT_SIZE];
 float vImag[FFT_SIZE];
+float hammingWindow[FFT_SIZE / 2];
 
-volatile int16_t sampleBuf[2][2][FFT_SIZE];
-volatile int wrBufIdx = 0;
-volatile int wrPos = 0;
-volatile int readyBufIdx = -1;
-volatile bool processingBusy = false;
+volatile int16_t sampleRing[2][RING_FRAMES];
+volatile uint32_t ringWritePos = 0;
+volatile uint32_t ringFrameCount = 0;
+uint32_t lastSnapshotWritePos = 0;
+bool snapshotPrimed = false;
 
 float barNow[BANDS];
 float peakNow[BANDS];
@@ -112,6 +120,7 @@ int16_t prevPeakSeg[BANDS];
 
 int bandBinStart[BANDS];
 int bandBinEnd[BANDS];
+float bandTiltDb[BANDS];
 
 int leftMeterPrev = 0;
 int rightMeterPrev = 0;
@@ -119,7 +128,6 @@ float leftMeterSmoothed = 0.0f;
 float rightMeterSmoothed = 0.0f;
 float leftRms = 0.0f;
 float rightRms = 0.0f;
-float levelOffsetDb = 0.0f;
 
 volatile esp_avrc_playback_stat_t playState = ESP_AVRC_PLAYBACK_PLAYING;
 volatile esp_a2d_audio_state_t audioState = ESP_A2D_AUDIO_STATE_STOPPED;
@@ -134,13 +142,8 @@ int16_t titleWidthPx = 6;
 int16_t artistWidthPx = 6;
 uint32_t lastScrollMs = 0;
 bool lastPaused = false;
-float lastDrawnLevelOffsetDb = 999.0f;
 bool metaDirty = true;
 
-uint32_t lastClickMs = 0;
-uint32_t btnDebounceMs = 0;
-bool pendingSingle = false;
-bool btnStable = false;
 bool sdOk = false;
 bool extFontPresent = false;
 bool bitmapFontReady = false;
@@ -200,11 +203,19 @@ struct TextSpriteCache {
   LGFX_Sprite sprite{&tft};
 };
 
+struct LineCanvasCache {
+  int height = 0;
+  bool ready = false;
+  LGFX_Sprite sprite{&tft};
+};
+
 BitmapFontHeader fontHeader = {};
 File fontIndexFile;
 CachedGlyph glyphCache[FONT_CACHE_SLOTS] = {};
 TextSpriteCache titleSprite;
 TextSpriteCache artistSprite;
+LineCanvasCache titleLineCanvas;
+LineCanvasCache artistLineCanvas;
 size_t nextCacheSlot = 0;
 Print *a2dpNullOutput = nullptr;
 
@@ -422,9 +433,41 @@ int measureUtf8Text(const std::string &text) {
       continue;
     }
     CachedGlyph *glyph = loadCachedGlyph(cp);
-    width += glyph ? glyph->glyph.advance : tft.textWidth("?");
+    width += glyph ? glyph->glyph.advance : UNKNOWN_GLYPH_ADVANCE;
   }
   return width;
+}
+
+void drawFallbackQuestionTo(LovyanGFX *target, int x, int topY, uint16_t color) {
+  static const uint8_t rows[8] = {
+      0b00111100,
+      0b01100110,
+      0b00000110,
+      0b00001100,
+      0b00011000,
+      0b00000000,
+      0b00011000,
+      0b00000000,
+  };
+
+  int y = topY + 4;
+  for (int row = 0; row < 8; ++row) {
+    int runStart = -1;
+    for (int col = 0; col < 8; ++col) {
+      bool on = (rows[row] & (0x80 >> col)) != 0;
+      if (on) {
+        if (runStart < 0) {
+          runStart = col;
+        }
+      } else if (runStart >= 0) {
+        target->drawFastHLine(x + runStart, y + row, col - runStart, color);
+        runStart = -1;
+      }
+    }
+    if (runStart >= 0) {
+      target->drawFastHLine(x + runStart, y + row, 8 - runStart, color);
+    }
+  }
 }
 
 void drawUtf8TextTo(LovyanGFX *target, int x, int topY, const std::string &text, uint16_t color) {
@@ -471,10 +514,8 @@ void drawUtf8TextTo(LovyanGFX *target, int x, int topY, const std::string &text,
       }
       penX += g.advance;
     } else {
-      target->setTextColor(color, COLOR_BG);
-      target->setCursor(penX, topY);
-      target->print("?");
-      penX += target->textWidth("?");
+      drawFallbackQuestionTo(target, penX, topY, color);
+      penX += UNKNOWN_GLYPH_ADVANCE;
     }
   }
 }
@@ -509,20 +550,30 @@ void ensureTextSprite(TextSpriteCache &cache, const std::string &text, uint16_t 
 void invalidateTextSprites() {
   titleSprite.ready = false;
   artistSprite.ready = false;
+  titleLineCanvas.ready = false;
+  artistLineCanvas.ready = false;
 }
 
-void drawTextSprite(TextSpriteCache &cache, int x, int y) {
+void drawTextSpriteTo(TextSpriteCache &cache, LGFX_Sprite &target, int x, int y) {
   if (cache.ready) {
-    cache.sprite.pushSprite(x, y);
+    cache.sprite.pushSprite(&target, x, y);
   }
 }
 
-void beginMetaClip(int topY, int height) {
-  tft.setClipRect(MARGIN_L, topY, METER_W, height);
-}
+bool ensureLineCanvas(LineCanvasCache &canvas, int height) {
+  if (canvas.ready && canvas.height == height) {
+    return true;
+  }
 
-void endMetaClip() {
-  tft.clearClipRect();
+  canvas.ready = false;
+  canvas.height = height;
+  canvas.sprite.deleteSprite();
+  canvas.sprite.setColorDepth(16);
+  if (!canvas.sprite.createSprite(METER_W, height)) {
+    return false;
+  }
+  canvas.ready = true;
+  return true;
 }
 
 void buildGradientCache() {
@@ -544,6 +595,19 @@ void buildBandMap() {
     }
     bandBinStart[i] = b0;
     bandBinEnd[i] = b1;
+
+    if (c >= HF_TILT_START_HZ) {
+      bandTiltDb[i] = log2f(c / HF_TILT_START_HZ) * HF_TILT_DB_PER_OCT;
+    } else {
+      bandTiltDb[i] = 0.0f;
+    }
+  }
+}
+
+void buildHammingWindow() {
+  for (int i = 0; i < (FFT_SIZE / 2); ++i) {
+    float ratio = static_cast<float>(i) / static_cast<float>(FFT_SIZE - 1);
+    hammingWindow[i] = 0.54f - 0.46f * cosf(2.0f * PI * ratio);
   }
 }
 
@@ -553,70 +617,72 @@ void audioDataCallback(const uint8_t *data, uint32_t len) {
 
   portENTER_CRITICAL_ISR(&audioMux);
   for (int i = 0; i < frames; ++i) {
-    if (wrPos >= FFT_SIZE) {
-      if (!processingBusy) {
-        readyBufIdx = wrBufIdx;
-        wrBufIdx ^= 1;
-        wrPos = 0;
-      } else {
-        continue;
-      }
+    uint32_t pos = ringWritePos;
+    sampleRing[0][pos] = samples[i * 2];
+    sampleRing[1][pos] = samples[i * 2 + 1];
+    ringWritePos = (pos + 1) % RING_FRAMES;
+    if (ringFrameCount < RING_FRAMES) {
+      ++ringFrameCount;
     }
-
-    sampleBuf[wrBufIdx][0][wrPos] = samples[i * 2];
-    sampleBuf[wrBufIdx][1][wrPos] = samples[i * 2 + 1];
-    wrPos++;
   }
   portEXIT_CRITICAL_ISR(&audioMux);
 }
 
-bool claimReadyFrame(int &idx) {
-  idx = -1;
+bool claimLatestWindow(uint32_t &start) {
+  uint32_t writePos = 0;
+  uint32_t frameCount = 0;
+
   portENTER_CRITICAL(&audioMux);
-  if (readyBufIdx >= 0 && !processingBusy) {
-    idx = readyBufIdx;
-    readyBufIdx = -1;
-    processingBusy = true;
-  }
+  writePos = ringWritePos;
+  frameCount = ringFrameCount;
   portEXIT_CRITICAL(&audioMux);
-  return idx >= 0;
-}
 
-void releaseFrame() {
-  portENTER_CRITICAL(&audioMux);
-  processingBusy = false;
-  if (wrPos >= FFT_SIZE) {
-    readyBufIdx = wrBufIdx;
-    wrBufIdx ^= 1;
-    wrPos = 0;
+  if (frameCount < FFT_SIZE) {
+    return false;
   }
-  portEXIT_CRITICAL(&audioMux);
-}
 
-float computeRmsFromBuf(volatile int16_t *s, float gain) {
-  double acc = 0.0;
-  for (int i = 0; i < FFT_SIZE; ++i) {
-    float x = static_cast<float>(s[i]) * FFT_NORM * gain;
-    acc += x * x;
+  uint32_t advanced = snapshotPrimed ? (writePos + RING_FRAMES - lastSnapshotWritePos) % RING_FRAMES : FFT_SIZE;
+  if (snapshotPrimed && advanced < SNAPSHOT_HOP) {
+    return false;
   }
-  return sqrtf(static_cast<float>(acc / FFT_SIZE));
+
+  start = (writePos + RING_FRAMES - FFT_SIZE) % RING_FRAMES;
+  lastSnapshotWritePos = writePos;
+  snapshotPrimed = true;
+  return true;
 }
 
-void runFftFromBuf(volatile int16_t *in, float *outPowBands, float gain) {
+void runFftFromRing(uint32_t start, float *outPowBands) {
+  double leftAcc = 0.0;
+  double rightAcc = 0.0;
   float mean = 0.0f;
+
+  portENTER_CRITICAL(&audioMux);
   for (int i = 0; i < FFT_SIZE; ++i) {
-    float v = static_cast<float>(in[i]) * FFT_NORM * gain;
-    mean += v;
-    vReal[i] = v;
+    uint32_t src = (start + i) % RING_FRAMES;
+    int16_t left = sampleRing[0][src];
+    int16_t right = sampleRing[1][src];
+    float leftNorm = static_cast<float>(left) * FFT_NORM;
+    float rightNorm = static_cast<float>(right) * FFT_NORM;
+    float mono = 0.5f * (leftNorm + rightNorm);
+
+    leftAcc += leftNorm * leftNorm;
+    rightAcc += rightNorm * rightNorm;
+    mean += mono;
+    vReal[i] = mono;
     vImag[i] = 0.0f;
   }
+  portEXIT_CRITICAL(&audioMux);
+
+  leftRms = sqrtf(static_cast<float>(leftAcc / FFT_SIZE));
+  rightRms = sqrtf(static_cast<float>(rightAcc / FFT_SIZE));
   mean /= FFT_SIZE;
 
   for (int i = 0; i < FFT_SIZE; ++i) {
     vReal[i] -= mean;
   }
 
-  FFT.windowing(vReal, FFT_SIZE, FFT_WIN_TYP_HAMMING, FFT_FORWARD);
+  FFT.windowing(vReal, FFT_SIZE, FFT_WIN_TYP_HAMMING, FFT_FORWARD, hammingWindow);
   FFT.compute(vReal, vImag, FFT_SIZE, FFT_FORWARD);
   FFT.complexToMagnitude(vReal, vImag, FFT_SIZE);
 
@@ -727,112 +793,96 @@ void drawStaticUI() {
   tft.print("R");
 }
 
-void handleBootButton() {
-  bool raw = (digitalRead(BOOT_BTN) == LOW);
-  uint32_t now = millis();
-
-  if (raw != btnStable && (now - btnDebounceMs) > 25) {
-    btnDebounceMs = now;
-    btnStable = raw;
-    if (btnStable) {
-      if (pendingSingle && (now - lastClickMs) < 280) {
-        levelOffsetDb -= 0.5f;
-        pendingSingle = false;
-      } else {
-        pendingSingle = true;
-        lastClickMs = now;
-      }
-    }
-  }
-
-  if (pendingSingle && (now - lastClickMs) >= 280) {
-    levelOffsetDb += 0.5f;
-    pendingSingle = false;
-  }
-
-  levelOffsetDb = constrain(levelOffsetDb, -12.0f, 12.0f);
-}
-
 void computeSpectrum() {
-  int idx = -1;
-  if (!claimReadyFrame(idx)) {
+  uint32_t start = 0;
+  if (!claimLatestWindow(start)) {
     return;
   }
 
-  volatile int16_t *left = sampleBuf[idx][0];
-  volatile int16_t *right = sampleBuf[idx][1];
-  float levelGain = powf(10.0f, levelOffsetDb / 20.0f);
-
-  leftRms = computeRmsFromBuf(left, levelGain);
-  rightRms = computeRmsFromBuf(right, levelGain);
-
-  float powL[BANDS];
-  float powR[BANDS];
-  runFftFromBuf(left, powL, levelGain);
-  runFftFromBuf(right, powR, levelGain);
+  float monoPow[BANDS];
+  runFftFromRing(start, monoPow);
 
   for (int i = 0; i < BANDS; ++i) {
     int n = bandBinEnd[i] - bandBinStart[i] + 1;
-    float pwr = 0.5f * (powL[i] + powR[i]);
+    float pwr = monoPow[i];
     float rms = sqrtf(pwr / max(1, n));
-    float db = 20.0f * log10f(rms + 1e-12f);
+    float db = 20.0f * log10f(rms + 1e-12f) + bandTiltDb[i];
 
-    if (centers[i] < 80.0f) db -= 6.0f;
-    else if (centers[i] < 250.0f) db += 1.0f;
-    else if (centers[i] > 8000.0f) db -= 3.5f;
-
-    float norm = constrain((db + 63.0f) / 63.0f, 0.0f, 1.0f);
+    float norm = constrain((db + 70.0f) / 55.0f, 0.0f, 1.0f);
     float target = norm * MAX_SEG;
-    float d = target - barNow[i];
-    if (d > 0.0f) barNow[i] += min(d, ATTACK_PER_FRAME);
-    else barNow[i] += max(d, -RELEASE_PER_FRAME);
 
-    if (barNow[i] > peakNow[i]) peakNow[i] = barNow[i];
-    else peakNow[i] = max(0.0f, peakNow[i] - PEAK_DROP_PER_FRAME);
-    if (peakNow[i] < barNow[i] + 1.0f) peakNow[i] = min(static_cast<float>(MAX_SEG), barNow[i] + 1.0f);
+    if (target > barNow[i]) {
+      barNow[i] += (target - barNow[i]) * 0.45f; 
+    } else {
+      barNow[i] = barNow[i] * 0.88f - 0.2f; 
+      if (barNow[i] < 0.0f) barNow[i] = 0.0f;
+    }
+    if (barNow[i] > peakNow[i]) {
+      peakNow[i] = barNow[i];
+    } else {
+      peakNow[i] = max(0.0f, peakNow[i] - PEAK_DROP_PER_FRAME);
+    }
+    
+    if (peakNow[i] < barNow[i] + 1.0f) {
+      peakNow[i] = min(static_cast<float>(MAX_SEG), barNow[i] + 1.0f);
+    }
   }
-
-  releaseFrame();
 }
 
 void drawMetaMarqueeLine(int y, const std::string &text, int16_t scrollX, uint16_t color, int16_t widthPx) {
   int lineHeight = bitmapFontLineHeight();
   int topY = y - 10;
   int clearH = max(META_H, lineHeight + 2);
-
-  beginMetaClip(topY - 1, clearH);
-  tft.fillRect(MARGIN_L, topY - 1, METER_W, clearH, COLOR_BG);
-
-  if (widthPx <= METER_W) {
-    drawUtf8Text(MARGIN_L, topY, text, color);
-    endMetaClip();
-    return;
-  }
-
-  if (!bitmapFontReady) {
-    int baseX = MARGIN_L - scrollX;
-    drawUtf8Text(baseX, topY, text, color);
-    drawUtf8Text(baseX + widthPx + TEXT_SCROLL_GAP, topY, text, color);
-    endMetaClip();
-    return;
-  }
+  int textY = 1;
 
   TextSpriteCache &cache = (y == META_Y_TITLE) ? titleSprite : artistSprite;
-  ensureTextSprite(cache, text, color);
-  if (!cache.ready) {
-    int baseX = MARGIN_L - scrollX;
-    drawUtf8Text(baseX, topY, text, color);
-    drawUtf8Text(baseX + widthPx + TEXT_SCROLL_GAP, topY, text, color);
-    endMetaClip();
+  LineCanvasCache &lineCanvas = (y == META_Y_TITLE) ? titleLineCanvas : artistLineCanvas;
+
+  if (!ensureLineCanvas(lineCanvas, clearH)) {
+    // 极端情况下 Sprite 创建失败，必须加 clipRect，防止文字跑出去
+    tft.setClipRect(MARGIN_L, topY - 1, METER_W, clearH);
+    tft.fillRect(MARGIN_L, topY - 1, METER_W, clearH, COLOR_BG);
+
+    int x = MARGIN_L;
+    if (widthPx > METER_W) {
+      int baseX = -scrollX;
+      if (scrollX > widthPx) {
+        baseX = METER_W + TEXT_SCROLL_GAP - (scrollX - widthPx);
+      }
+      x = MARGIN_L + baseX;
+    }
+
+    drawUtf8Text(x, topY, text, color);
+    tft.clearClipRect();
     return;
   }
 
-  int baseX = MARGIN_L - scrollX - TEXT_PAD_X;
-  int wrapSpan = widthPx + TEXT_SCROLL_GAP;
-  drawTextSprite(cache, baseX, topY);
-  drawTextSprite(cache, baseX + wrapSpan, topY);
+  lineCanvas.sprite.fillSprite(COLOR_BG);
 
-  endMetaClip();
+  if (widthPx <= METER_W) {
+    drawUtf8TextTo(&lineCanvas.sprite, 0, textY, text, color);
+  } else {
+    ensureTextSprite(cache, text, color);
+
+    int baseX = -scrollX;
+    if (scrollX > widthPx) {
+      baseX = METER_W + TEXT_SCROLL_GAP - (scrollX - widthPx);
+    }
+    if (cache.ready) {
+      drawTextSpriteTo(cache, lineCanvas.sprite, baseX - TEXT_PAD_X, textY);
+    } else {
+      drawUtf8TextTo(&lineCanvas.sprite, baseX, textY, text, color);
+    }
+  }
+
+  lineCanvas.sprite.pushSprite(MARGIN_L, topY - 1);
+}
+
+void drawMetaMarquee(uint16_t titleColor, uint16_t artistColor) {
+  tft.startWrite();
+  drawMetaMarqueeLine(META_Y_TITLE, drawTitle, titleScrollX, titleColor, titleWidthPx);
+  drawMetaMarqueeLine(META_Y_ARTIST, drawArtist, artistScrollX, artistColor, artistWidthPx);
+  tft.endWrite();
 }
 
 void updateMeterRow(int y, int nowValue, int &prevValue) {
@@ -900,19 +950,6 @@ void drawSpectrum() {
 
   tft.endWrite();
 
-  static int16_t prevDbX = -1;
-  char dbBuf[16];
-  snprintf(dbBuf, sizeof(dbBuf), "%.1fdB", levelOffsetDb);
-  int16_t dbX = MARGIN_L + DRAW_W / 2 - 26;
-  if (levelOffsetDb != lastDrawnLevelOffsetDb || dbX != prevDbX) {
-    prevDbX = dbX;
-    lastDrawnLevelOffsetDb = levelOffsetDb;
-    tft.fillRect(MARGIN_L, MARGIN_T - 12, DRAW_W, 12, COLOR_BG);
-    tft.setTextColor(COLOR_TEXT, COLOR_BG);
-    tft.setCursor(dbX, MARGIN_T - 11);
-    tft.print(dbBuf);
-  }
-
   std::string t;
   std::string a;
   portENTER_CRITICAL(&metaMux);
@@ -950,19 +987,24 @@ void drawSpectrum() {
 
   bool titleNeedsScroll = titleWidthPx > METER_W;
   bool artistNeedsScroll = artistWidthPx > METER_W;
+  bool dualScroll = titleNeedsScroll && artistNeedsScroll;
+  uint32_t scrollIntervalMs = dualScroll ? META_SCROLL_INTERVAL_DUAL_MS : META_SCROLL_INTERVAL_MS;
   bool scrollTick = false;
-  if ((titleNeedsScroll || artistNeedsScroll) && (nowMs - lastScrollMs) >= 50) {
+  if ((titleNeedsScroll || artistNeedsScroll) && (nowMs - lastScrollMs) >= scrollIntervalMs) {
     lastScrollMs = nowMs;
-    if (titleNeedsScroll) titleScrollX = (titleScrollX + 1) % (titleWidthPx + TEXT_SCROLL_GAP);
-    if (artistNeedsScroll) artistScrollX = (artistScrollX + 1) % (artistWidthPx + TEXT_SCROLL_GAP);
+    if (titleNeedsScroll) {
+      titleScrollX = (titleScrollX + 1) % (titleWidthPx * 2 + METER_W + TEXT_SCROLL_GAP + 1);
+    }
+    if (artistNeedsScroll) {
+      artistScrollX = (artistScrollX + 1) % (artistWidthPx * 2 + METER_W + TEXT_SCROLL_GAP + 1);
+    }
     scrollTick = true;
   }
 
   if (metaDirty || scrollTick || (titleNeedsScroll && !titleSprite.ready) || (artistNeedsScroll && !artistSprite.ready)) {
     uint16_t textColor = paused ? tft.color565(150, 150, 150) : COLOR_TEXT;
     uint16_t artistColor = paused ? tft.color565(105, 105, 105) : COLOR_DIM;
-    drawMetaMarqueeLine(META_Y_TITLE, drawTitle, titleScrollX, textColor, titleWidthPx);
-    drawMetaMarqueeLine(META_Y_ARTIST, drawArtist, artistScrollX, artistColor, artistWidthPx);
+    drawMetaMarquee(textColor, artistColor);
     metaDirty = false;
   }
 }
@@ -985,7 +1027,7 @@ void setup() {
   tft.setTextDatum(lgfx::v1::textdatum_t::top_left);
 
   sdSpi.begin(SD_SCLK, SD_MISO, SD_MOSI, SD_CS);
-  sdOk = SD.begin(SD_CS, sdSpi);
+  sdOk = SD.begin(SD_CS, sdSpi, 36000000);
   if (sdOk) {
     extFontPresent = SD.exists(FONT_BIN_PATH);
     if (extFontPresent) {
@@ -1000,6 +1042,7 @@ void setup() {
 
   applyTextFont();
   buildBandMap();
+  buildHammingWindow();
   buildGradientCache();
   drawStaticUI();
 
@@ -1017,16 +1060,15 @@ void setup() {
   a2dp_sink.set_on_audio_state_changed(a2dpAudioStateCallback, nullptr);
   a2dp_sink.set_on_connection_state_changed(a2dpConnectionStateCallback, nullptr);
 
-  a2dp_sink.set_output(Serial);
+  // a2dp_sink.set_output(Serial);
   a2dp_sink.set_stream_reader(audioDataCallback, false);
   a2dp_sink.start("ESP32-Spectrum");
 }
 
 void loop() {
-  handleBootButton();
   restoreA2dpVolumeIfNeeded();
   saveA2dpVolumeIfNeeded();
   computeSpectrum();
   drawSpectrum();
-  delay(8);
+  delay(0);
 }
