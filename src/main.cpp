@@ -32,7 +32,7 @@ constexpr float FFT_SCALE = 2.0f / (FFT_SIZE * WINDOW_GAIN);
 constexpr int SNAPSHOT_HOP = FFT_SIZE / 4;
 constexpr int RING_FRAMES = FFT_SIZE + SNAPSHOT_HOP;
 constexpr float HF_TILT_START_HZ = 2000.0f;
-constexpr float HF_TILT_DB_PER_OCT = 1.5f;
+constexpr float HF_TILT_DB_PER_OCT = 2.0f;
 
 static const float centers[BANDS] = {
     50.0f, 63.0f, 80.0f, 100.0f,
@@ -69,14 +69,15 @@ constexpr char FONT_BIN_PATH[] = "/font/unifont-15.0.01_16px.bin";
 
 constexpr size_t FONT_CACHE_SLOTS = 96;
 constexpr size_t FONT_CACHE_MAX_BITMAP = 96;
+constexpr size_t FONT_MISSING_CACHE_SLOTS = 128;
 constexpr int SPACE_ADVANCE = 6;
 constexpr int TEXT_PAD_X = 2;
 constexpr int UNKNOWN_GLYPH_ADVANCE = 8;
 constexpr int TEXT_SCROLL_GAP = 10;
 constexpr uint16_t TEXT_RENDER_W = 1536;
 constexpr uint16_t TEXT_RENDER_H = 24;
-constexpr uint32_t META_SCROLL_INTERVAL_MS = 60;
-constexpr uint32_t META_SCROLL_INTERVAL_DUAL_MS = 85;
+constexpr uint32_t META_SCROLL_INTERVAL_MS = 64;
+constexpr uint32_t META_SCROLL_INTERVAL_DUAL_MS = 96;
 
 constexpr float PEAK_DROP_PER_FRAME = 0.5f;
 constexpr float ATTACK_PER_FRAME = 3.5f;
@@ -96,6 +97,31 @@ constexpr uint16_t COLOR_GRID_LIGHT = 0x2945;
 constexpr uint16_t COLOR_METER_FRAME = 0x2945;
 constexpr uint16_t COLOR_TEXT = 0xBDF7;
 constexpr uint16_t COLOR_DIM = 0x7BEF;
+constexpr uint16_t COLOR_SPECTRUM_CELL = 0x0861;
+constexpr uint16_t COLOR_SPECTRUM_CELL_10DB = 0x18E4;
+constexpr uint16_t COLOR_SPECTRUM_CELL_DIM = 0x0420;
+constexpr uint16_t COLOR_TEXT_PAUSED = 0x94B2;
+constexpr uint16_t COLOR_DIM_PAUSED = 0x6B4D;
+constexpr uint16_t COLOR_PERF_TEXT = 0x9CF3;
+
+constexpr uint32_t META_PREHEAT_BUDGET_MS = 2;
+constexpr int META_PREHEAT_MAX_GLYPHS_PER_LOOP = 3;
+constexpr bool SHOW_PERF_OVERLAY = true;
+constexpr uint32_t PERF_OVERLAY_INTERVAL_MS = 100;
+constexpr uint32_t PERF_RAM_INTERVAL_MS = 10000;
+constexpr float PERF_FPS_SMOOTHING = 0.35f;
+constexpr int PERF_OVERLAY_X = 5;
+constexpr int PERF_OVERLAY_Y = 2;
+constexpr int PERF_OVERLAY_H = 12;
+constexpr int PERF_FPS_X = PERF_OVERLAY_X;
+constexpr int PERF_FPS_W = 54;
+constexpr int PERF_RAM_X = PERF_FPS_X + PERF_FPS_W;
+constexpr int PERF_RAM_W = 96;
+constexpr int PERF_SPI_X = PERF_RAM_X + PERF_RAM_W;
+constexpr int PERF_SPI_W = SCREEN_WIDTH - PERF_SPI_X;
+constexpr float PERF_SPI_SMOOTHING = 0.35f;
+
+
 
 LGFX tft;
 SPIClass sdSpi(VSPI);
@@ -111,7 +137,13 @@ volatile int16_t sampleRing[2][RING_FRAMES];
 volatile uint32_t ringWritePos = 0;
 volatile uint32_t ringFrameCount = 0;
 uint32_t lastSnapshotWritePos = 0;
+uint32_t perfRamLastSampleMs = 0;
+uint32_t perfRamUsedKb = 0;
+uint8_t perfRamUsedPercent = 0;
 bool snapshotPrimed = false;
+uint32_t perfSpiBytes = 0;
+float perfSpiKbps = 0.0f;
+int16_t perfLastDrawnSpiKbps = -1;
 
 float barNow[BANDS];
 float peakNow[BANDS];
@@ -143,6 +175,9 @@ int16_t artistWidthPx = 6;
 uint32_t lastScrollMs = 0;
 bool lastPaused = false;
 bool metaDirty = true;
+bool titleLineDirty = true;
+bool artistLineDirty = true;
+bool dualScrollDrawTitleNext = true;
 
 bool sdOk = false;
 bool extFontPresent = false;
@@ -209,15 +244,73 @@ struct LineCanvasCache {
   LGFX_Sprite sprite{&tft};
 };
 
+struct TextPreheatLine {
+  std::string text;
+  size_t pos = 0;
+  int width = 0;
+  bool done = false;
+};
+
+struct MetaPreheatState {
+  bool active = false;
+  std::string title;
+  std::string artist;
+  TextPreheatLine titleLine;
+  TextPreheatLine artistLine;
+};
+
 BitmapFontHeader fontHeader = {};
 File fontIndexFile;
 CachedGlyph glyphCache[FONT_CACHE_SLOTS] = {};
+uint32_t missingGlyphCache[FONT_MISSING_CACHE_SLOTS] = {};
+size_t nextMissingGlyphSlot = 0;
 TextSpriteCache titleSprite;
 TextSpriteCache artistSprite;
 LineCanvasCache titleLineCanvas;
 LineCanvasCache artistLineCanvas;
 size_t nextCacheSlot = 0;
 Print *a2dpNullOutput = nullptr;
+MetaPreheatState metaPreheat;
+uint32_t perfFrameCount = 0;
+uint32_t perfLastSampleMs = 0;
+float perfFps = 0.0f;
+int16_t perfLastDrawnFps = -1;
+bool perfRamDirty = true;
+
+inline void perfCountPixels(uint32_t pixels) {
+  if (SHOW_PERF_OVERLAY) {
+    perfSpiBytes += pixels * 2;
+  }
+}
+
+inline void perfCountRect(int w, int h) {
+  if (w > 0 && h > 0) {
+    perfCountPixels(static_cast<uint32_t>(w) * static_cast<uint32_t>(h));
+  }
+}
+
+void drawSpiOverlay() {
+  int16_t shownKbps = static_cast<int16_t>(perfSpiKbps + 0.5f);
+  if (shownKbps == perfLastDrawnSpiKbps) {
+    return;
+  }
+
+  perfLastDrawnSpiKbps = shownKbps;
+
+  char buf[18];
+  snprintf(buf, sizeof(buf), " LCD:%4uK",
+           static_cast<unsigned>(shownKbps));
+
+  tft.startWrite();
+  tft.fillRect(PERF_SPI_X, PERF_OVERLAY_Y, PERF_SPI_W, PERF_OVERLAY_H, COLOR_BG);
+  tft.setTextSize(1);
+  tft.setTextColor(COLOR_PERF_TEXT, COLOR_BG);
+  tft.setCursor(PERF_SPI_X, PERF_OVERLAY_Y + 2);
+  tft.print(buf);
+  tft.endWrite();
+
+  perfCountRect(PERF_SPI_W, PERF_OVERLAY_H);
+}
 
 uint16_t gradColor(float t) {
   t = constrain(t, 0.0f, 1.0f);
@@ -253,6 +346,45 @@ int bitmapFontLineHeight() {
   return bitmapFontReady ? (fontHeader.ascent + fontHeader.descent) : META_H;
 }
 
+bool isMissingGlyphCached(uint32_t cp) {
+  if (cp == 0) {
+    return true;
+  }
+
+  for (size_t i = 0; i < FONT_MISSING_CACHE_SLOTS; ++i) {
+    if (missingGlyphCache[i] == cp) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void rememberMissingGlyph(uint32_t cp) {
+  if (cp == 0 || isMissingGlyphCached(cp)) {
+    return;
+  }
+
+  missingGlyphCache[nextMissingGlyphSlot] = cp;
+  nextMissingGlyphSlot = (nextMissingGlyphSlot + 1) % FONT_MISSING_CACHE_SLOTS;
+}
+
+void clearMissingGlyphCache() {
+  nextMissingGlyphSlot = 0;
+  for (size_t i = 0; i < FONT_MISSING_CACHE_SLOTS; ++i) {
+    missingGlyphCache[i] = 0;
+  }
+}
+
+bool isUnicodeSpace(uint32_t cp) {
+  return cp == 0x20 ||
+         cp == 0x00A0 ||
+         cp == 0x1680 ||
+         cp == 0x202F ||
+         cp == 0x205F ||
+         cp == 0x3000 ||
+         (cp >= 0x2000 && cp <= 0x200A);
+}
+
 bool loadBitmapFont() {
   if (!sdOk) {
     return false;
@@ -278,6 +410,7 @@ bool loadBitmapFont() {
   for (size_t i = 0; i < FONT_CACHE_SLOTS; ++i) {
     glyphCache[i].valid = false;
   }
+  clearMissingGlyphCache();
 
   return true;
 }
@@ -321,7 +454,7 @@ bool findGlyphRecord(uint32_t cp, BitmapFontGlyph &glyph) {
 }
 
 CachedGlyph *loadCachedGlyph(uint32_t cp) {
-  if (!bitmapFontReady) {
+  if (!bitmapFontReady || isMissingGlyphCached(cp)) {
     return nullptr;
   }
 
@@ -333,14 +466,17 @@ CachedGlyph *loadCachedGlyph(uint32_t cp) {
 
   BitmapFontGlyph glyph;
   if (!findGlyphRecord(cp, glyph)) {
+    rememberMissingGlyph(cp);
     return nullptr;
   }
 
   if (glyph.bitmapSize > FONT_CACHE_MAX_BITMAP) {
+    rememberMissingGlyph(cp);
     return nullptr;
   }
 
   if (!fontIndexFile.seek(fontHeader.dataOffset + glyph.bitmapOffset)) {
+    rememberMissingGlyph(cp);
     return nullptr;
   }
 
@@ -349,6 +485,7 @@ CachedGlyph *loadCachedGlyph(uint32_t cp) {
 
   if (!readExact(fontIndexFile, slot.bitmap, glyph.bitmapSize)) {
     slot.valid = false;
+    rememberMissingGlyph(cp);
     return nullptr;
   }
 
@@ -398,6 +535,7 @@ uint32_t decodeUtf8Next(const std::string &text, size_t &pos) {
   return '?';
 }
 
+
 void warmTextGlyphCache(const std::string &text) {
   if (!bitmapFontReady) {
     return;
@@ -409,7 +547,7 @@ void warmTextGlyphCache(const std::string &text) {
     if (cp == 0) {
       break;
     }
-    if (cp == 0x20) {
+    if (isUnicodeSpace(cp)) {
       continue;
     }
     loadCachedGlyph(cp);
@@ -428,7 +566,7 @@ int measureUtf8Text(const std::string &text) {
     if (cp == 0) {
       break;
     }
-    if (cp == 0x20) {
+    if (isUnicodeSpace(cp)) {
       width += SPACE_ADVANCE;
       continue;
     }
@@ -436,6 +574,108 @@ int measureUtf8Text(const std::string &text) {
     width += glyph ? glyph->glyph.advance : UNKNOWN_GLYPH_ADVANCE;
   }
   return width;
+}
+
+int measureCodepointAdvance(uint32_t cp) {
+  if (isUnicodeSpace(cp)) {
+    return SPACE_ADVANCE;
+  }
+
+  if (!bitmapFontReady) {
+    char ascii[2] = { static_cast<char>(cp < 0x80 ? cp : '?'), 0 };
+    return tft.textWidth(ascii);
+  }
+
+  CachedGlyph *glyph = loadCachedGlyph(cp);
+  return glyph ? glyph->glyph.advance : UNKNOWN_GLYPH_ADVANCE;
+}
+
+void resetTextPreheatLine(TextPreheatLine &line, const std::string &text) {
+  line.text = text;
+  line.pos = 0;
+  line.width = 0;
+  line.done = false;
+}
+
+void beginMetaPreheat(const std::string &title, const std::string &artist) {
+  metaPreheat.active = true;
+  metaPreheat.title = title;
+  metaPreheat.artist = artist;
+  resetTextPreheatLine(metaPreheat.titleLine, title);
+  resetTextPreheatLine(metaPreheat.artistLine, artist);
+}
+
+bool processTextPreheatLine(TextPreheatLine &line, uint32_t deadlineMs, int &glyphBudget) {
+  if (line.done) {
+    return true;
+  }
+
+  if (!bitmapFontReady) {
+    line.width = max(1, tft.textWidth(line.text.c_str()));
+    line.done = true;
+    return true;
+  }
+
+  while (line.pos < line.text.size() && glyphBudget > 0) {
+    uint32_t cp = decodeUtf8Next(line.text, line.pos);
+    if (cp == 0) {
+      break;
+    }
+
+    line.width += measureCodepointAdvance(cp);
+    --glyphBudget;
+
+    if ((int32_t)(millis() - deadlineMs) >= 0) {
+      return false;
+    }
+  }
+
+  if (line.pos >= line.text.size()) {
+    line.width = max(1, line.width);
+    line.done = true;
+  }
+
+  return line.done;
+}
+
+void invalidateTextSprites() {
+  titleSprite.ready = false;
+  artistSprite.ready = false;
+  titleLineCanvas.ready = false;
+  artistLineCanvas.ready = false;
+  titleLineDirty = true;
+  artistLineDirty = true;
+}
+
+void commitMetaPreheat(uint32_t nowMs) {
+  drawTitle = metaPreheat.title;
+  drawArtist = metaPreheat.artist;
+  titleWidthPx = metaPreheat.titleLine.width;
+  artistWidthPx = metaPreheat.artistLine.width;
+
+  titleScrollX = 0;
+  artistScrollX = 0;
+  lastScrollMs = nowMs;
+
+  invalidateTextSprites();
+  metaDirty = true;
+  metaPreheat.active = false;
+}
+
+void processMetaPreheat(uint32_t nowMs) {
+  if (!metaPreheat.active) {
+    return;
+  }
+
+  uint32_t deadlineMs = nowMs + META_PREHEAT_BUDGET_MS;
+  int glyphBudget = META_PREHEAT_MAX_GLYPHS_PER_LOOP;
+
+  processTextPreheatLine(metaPreheat.titleLine, deadlineMs, glyphBudget);
+  processTextPreheatLine(metaPreheat.artistLine, deadlineMs, glyphBudget);
+
+  if (metaPreheat.titleLine.done && metaPreheat.artistLine.done) {
+    commitMetaPreheat(nowMs);
+  }
 }
 
 void drawFallbackQuestionTo(LovyanGFX *target, int x, int topY, uint16_t color) {
@@ -485,7 +725,7 @@ void drawUtf8TextTo(LovyanGFX *target, int x, int topY, const std::string &text,
     if (cp == 0) {
       break;
     }
-    if (cp == 0x20) {
+    if (isUnicodeSpace(cp)) {
       penX += SPACE_ADVANCE;
       continue;
     }
@@ -547,12 +787,7 @@ void ensureTextSprite(TextSpriteCache &cache, const std::string &text, uint16_t 
   cache.ready = true;
 }
 
-void invalidateTextSprites() {
-  titleSprite.ready = false;
-  artistSprite.ready = false;
-  titleLineCanvas.ready = false;
-  artistLineCanvas.ready = false;
-}
+
 
 void drawTextSpriteTo(TextSpriteCache &cache, LGFX_Sprite &target, int x, int y) {
   if (cache.ready) {
@@ -574,6 +809,52 @@ bool ensureLineCanvas(LineCanvasCache &canvas, int height) {
   }
   canvas.ready = true;
   return true;
+}
+
+bool isTenDbSeg(int seg) {
+  if (seg <= 0) {
+    return false;
+  }
+
+  for (int i = 1; i <= 6; ++i) {
+    int lineSeg = static_cast<int>((MAX_SEG * i) / 6.0f + 0.5f);
+    if (seg == lineSeg) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+uint16_t spectrumCellBgColor(int seg) {
+  return isTenDbSeg(seg) ? COLOR_SPECTRUM_CELL_10DB : COLOR_SPECTRUM_CELL;
+}
+
+uint16_t spectrumCellColor(int seg, int barSeg, int peakSeg) {
+  if (peakSeg > 0 && seg == peakSeg) {
+    return COLOR_PEAK;
+  }
+
+  if (seg <= barSeg) {
+    return COLOR_BAR;
+  }
+
+  return spectrumCellBgColor(seg);
+}
+
+void drawSpectrumBackground() {
+  tft.startWrite();
+
+  for (int i = 0; i < BANDS; ++i) {
+    int x = BAR_X0 + i * (BAR_W + BAR_GAP);
+    for (int s = 1; s <= MAX_SEG; ++s) {
+      int y = BAR_BASE_Y - s * SEG_PITCH;
+      tft.fillRect(x, y, BAR_W, SEG_H, spectrumCellBgColor(s));
+      perfCountRect(BAR_W, SEG_H);
+    }
+  }
+
+  tft.endWrite();
 }
 
 void buildGradientCache() {
@@ -657,11 +938,12 @@ void runFftFromRing(uint32_t start, float *outPowBands) {
   double rightAcc = 0.0;
   float mean = 0.0f;
 
-  portENTER_CRITICAL(&audioMux);
+  uint32_t src = start;
+
   for (int i = 0; i < FFT_SIZE; ++i) {
-    uint32_t src = (start + i) % RING_FRAMES;
     int16_t left = sampleRing[0][src];
     int16_t right = sampleRing[1][src];
+
     float leftNorm = static_cast<float>(left) * FFT_NORM;
     float rightNorm = static_cast<float>(right) * FFT_NORM;
     float mono = 0.5f * (leftNorm + rightNorm);
@@ -671,8 +953,12 @@ void runFftFromRing(uint32_t start, float *outPowBands) {
     mean += mono;
     vReal[i] = mono;
     vImag[i] = 0.0f;
+
+    ++src;
+    if (src >= RING_FRAMES) {
+      src = 0;
+    }
   }
-  portEXIT_CRITICAL(&audioMux);
 
   leftRms = sqrtf(static_cast<float>(leftAcc / FFT_SIZE));
   rightRms = sqrtf(static_cast<float>(rightAcc / FFT_SIZE));
@@ -781,22 +1067,38 @@ void applyTextFont() {
 
 void drawStaticUI() {
   tft.fillScreen(COLOR_BG);
+  perfCountRect(SCREEN_WIDTH, SCREEN_HEIGHT);
+
+  drawSpectrumBackground();
+
   tft.drawFastHLine(MARGIN_L, BAR_BASE_Y + 1, DRAW_W, COLOR_GRID_LIGHT);
+  perfCountRect(DRAW_W, 1);
+
   tft.drawFastHLine(MARGIN_L, BAR_BASE_Y + 2, DRAW_W, COLOR_GRID_DARK);
+  perfCountRect(DRAW_W, 1);
+
   tft.drawRect(MARGIN_L, L_METER_Y, METER_W, 6, COLOR_METER_FRAME);
+  perfCountPixels(METER_W * 2 + 6 * 2 - 4);
+
   tft.drawRect(MARGIN_L, R_METER_Y, METER_W, 6, COLOR_METER_FRAME);
+  perfCountPixels(METER_W * 2 + 6 * 2 - 4);
+
   tft.setTextColor(COLOR_TEXT, COLOR_BG);
   tft.setTextSize(1);
+
   tft.setCursor(MARGIN_L - 10, L_METER_Y + 1);
   tft.print("L");
+  perfCountRect(6, 8);
+
   tft.setCursor(MARGIN_L - 10, R_METER_Y + 1);
   tft.print("R");
+  perfCountRect(6, 8);
 }
 
-void computeSpectrum() {
+bool computeSpectrum() {
   uint32_t start = 0;
   if (!claimLatestWindow(start)) {
-    return;
+    return false;
   }
 
   float monoPow[BANDS];
@@ -812,21 +1114,35 @@ void computeSpectrum() {
     float target = norm * MAX_SEG;
 
     if (target > barNow[i]) {
-      barNow[i] += (target - barNow[i]) * 0.45f; 
+      barNow[i] += (target - barNow[i]) * 0.50f;
     } else {
-      barNow[i] = barNow[i] * 0.88f - 0.2f; 
-      if (barNow[i] < 0.0f) barNow[i] = 0.0f;
+      float diff = barNow[i] - target;
+      float fullness = barNow[i] / MAX_SEG;
+      float release = 0.10f + diff * 0.20f + fullness * fullness * 1.25f;
+
+      if (release > diff) {
+        release = diff;
+      }
+
+      barNow[i] -= release;
+
+      if (barNow[i] < 0.0f) {
+        barNow[i] = 0.0f;
+      }
     }
+
     if (barNow[i] > peakNow[i]) {
       peakNow[i] = barNow[i];
     } else {
       peakNow[i] = max(0.0f, peakNow[i] - PEAK_DROP_PER_FRAME);
     }
-    
+
     if (peakNow[i] < barNow[i] + 1.0f) {
       peakNow[i] = min(static_cast<float>(MAX_SEG), barNow[i] + 1.0f);
     }
   }
+
+  return true;
 }
 
 void drawMetaMarqueeLine(int y, const std::string &text, int16_t scrollX, uint16_t color, int16_t widthPx) {
@@ -842,6 +1158,7 @@ void drawMetaMarqueeLine(int y, const std::string &text, int16_t scrollX, uint16
     // 极端情况下 Sprite 创建失败，必须加 clipRect，防止文字跑出去
     tft.setClipRect(MARGIN_L, topY - 1, METER_W, clearH);
     tft.fillRect(MARGIN_L, topY - 1, METER_W, clearH, COLOR_BG);
+    perfCountRect(METER_W, clearH);
 
     int x = MARGIN_L;
     if (widthPx > METER_W) {
@@ -876,13 +1193,35 @@ void drawMetaMarqueeLine(int y, const std::string &text, int16_t scrollX, uint16
   }
 
   lineCanvas.sprite.pushSprite(MARGIN_L, topY - 1);
+  perfCountRect(METER_W, clearH);
 }
 
-void drawMetaMarquee(uint16_t titleColor, uint16_t artistColor) {
+void drawMetaMarquee(uint16_t titleColor, uint16_t artistColor, bool drawTitleLine, bool drawArtistLine) {
+  if (!drawTitleLine && !drawArtistLine) {
+    return;
+  }
+
   tft.startWrite();
-  drawMetaMarqueeLine(META_Y_TITLE, drawTitle, titleScrollX, titleColor, titleWidthPx);
-  drawMetaMarqueeLine(META_Y_ARTIST, drawArtist, artistScrollX, artistColor, artistWidthPx);
+
+  if (drawTitleLine) {
+    drawMetaMarqueeLine(META_Y_TITLE, drawTitle, titleScrollX, titleColor, titleWidthPx);
+  }
+
+  if (drawArtistLine) {
+    drawMetaMarqueeLine(META_Y_ARTIST, drawArtist, artistScrollX, artistColor, artistWidthPx);
+  }
+
   tft.endWrite();
+
+  if (drawTitleLine) {
+    titleLineDirty = false;
+  }
+
+  if (drawArtistLine) {
+    artistLineDirty = false;
+  }
+
+  metaDirty = titleLineDirty || artistLineDirty;
 }
 
 void updateMeterRow(int y, int nowValue, int &prevValue) {
@@ -893,9 +1232,11 @@ void updateMeterRow(int y, int nowValue, int &prevValue) {
   if (nowValue > prevValue) {
     for (int x = prevValue; x < nowValue; ++x) {
       tft.writeFastVLine(MARGIN_L + 1 + x, y + 1, 4, meterGradient[x]);
+      perfCountRect(1, 4);
     }
   } else {
     tft.fillRect(MARGIN_L + 1 + nowValue, y + 1, prevValue - nowValue, 4, COLOR_BG);
+    perfCountRect(prevValue - nowValue, 4);
   }
 
   prevValue = nowValue;
@@ -911,26 +1252,33 @@ void drawSpectrum() {
     int oldSeg = max(0, static_cast<int>(prevSeg[i]));
     int oldPeakSeg = max(0, static_cast<int>(prevPeakSeg[i]));
 
-    if (oldPeakSeg > 0 && oldPeakSeg != newPeakSeg) {
-      int yOldPeak = BAR_BASE_Y - oldPeakSeg * SEG_PITCH;
-      tft.fillRect(x, yOldPeak, BAR_W, SEG_H, COLOR_BG);
-    }
-
-    if (newSeg > oldSeg) {
-      for (int s = oldSeg + 1; s <= newSeg; ++s) {
+    if (prevSeg[i] < 0 || prevPeakSeg[i] < 0) {
+      for (int s = 1; s <= MAX_SEG; ++s) {
         int y = BAR_BASE_Y - s * SEG_PITCH;
-        tft.fillRect(x, y, BAR_W, SEG_H, COLOR_BAR);
+        tft.fillRect(x, y, BAR_W, SEG_H, spectrumCellColor(s, newSeg, newPeakSeg));
+        perfCountRect(BAR_W, SEG_H);
       }
-    } else if (newSeg < oldSeg) {
-      for (int s = newSeg + 1; s <= oldSeg; ++s) {
-        int y = BAR_BASE_Y - s * SEG_PITCH;
-        tft.fillRect(x, y, BAR_W, SEG_H, COLOR_BG);
-      }
-    }
+    } else {
+      int minSeg = min(newSeg, oldSeg);
+      int maxSeg = max(newSeg, oldSeg);
 
-    if (newPeakSeg > 0) {
-      int yNewPeak = BAR_BASE_Y - newPeakSeg * SEG_PITCH;
-      tft.fillRect(x, yNewPeak, BAR_W, SEG_H, COLOR_PEAK);
+      for (int s = minSeg + 1; s <= maxSeg; ++s) {
+        int y = BAR_BASE_Y - s * SEG_PITCH;
+        tft.fillRect(x, y, BAR_W, SEG_H, spectrumCellColor(s, newSeg, newPeakSeg));
+        perfCountRect(BAR_W, SEG_H);
+      }
+
+      if (oldPeakSeg > 0 && oldPeakSeg != newPeakSeg) {
+        int yOldPeak = BAR_BASE_Y - oldPeakSeg * SEG_PITCH;
+        tft.fillRect(x, yOldPeak, BAR_W, SEG_H, spectrumCellColor(oldPeakSeg, newSeg, newPeakSeg));
+        perfCountRect(BAR_W, SEG_H);
+      }
+
+      if (newPeakSeg > 0) {
+        int yNewPeak = BAR_BASE_Y - newPeakSeg * SEG_PITCH;
+        tft.fillRect(x, yNewPeak, BAR_W, SEG_H, spectrumCellColor(newPeakSeg, newSeg, newPeakSeg));
+        perfCountRect(BAR_W, SEG_H);
+      }
     }
 
     prevSeg[i] = newSeg;
@@ -964,24 +1312,21 @@ void drawSpectrum() {
   uint32_t nowMs = millis();
 
   if (textChanged) {
-    drawTitle = t;
-    drawArtist = a;
-    titleScrollX = 0;
-    artistScrollX = 0;
-    lastScrollMs = nowMs;
-    applyTextFont();
-    warmTextGlyphCache(drawTitle);
-    warmTextGlyphCache(drawArtist);
-    titleWidthPx = measureUtf8Text(drawTitle);
-    artistWidthPx = measureUtf8Text(drawArtist);
-    invalidateTextSprites();
-    metaDirty = true;
+    if (!metaPreheat.active || metaPreheat.title != t || metaPreheat.artist != a) {
+      beginMetaPreheat(t, a);
+    }
+  } else if (metaPreheat.active) {
+    metaPreheat.active = false;
   }
+
+  processMetaPreheat(nowMs);
 
   if (stateChanged) {
     lastPaused = paused;
     titleSprite.ready = false;
     artistSprite.ready = false;
+    titleLineDirty = true;
+    artistLineDirty = true;
     metaDirty = true;
   }
 
@@ -989,24 +1334,162 @@ void drawSpectrum() {
   bool artistNeedsScroll = artistWidthPx > METER_W;
   bool dualScroll = titleNeedsScroll && artistNeedsScroll;
   uint32_t scrollIntervalMs = dualScroll ? META_SCROLL_INTERVAL_DUAL_MS : META_SCROLL_INTERVAL_MS;
-  bool scrollTick = false;
+
+  bool titleScrollTick = false;
+  bool artistScrollTick = false;
+
   if ((titleNeedsScroll || artistNeedsScroll) && (nowMs - lastScrollMs) >= scrollIntervalMs) {
     lastScrollMs = nowMs;
+
     if (titleNeedsScroll) {
       titleScrollX = (titleScrollX + 1) % (titleWidthPx * 2 + METER_W + TEXT_SCROLL_GAP + 1);
+      titleScrollTick = true;
+      titleLineDirty = true;
     }
+
     if (artistNeedsScroll) {
       artistScrollX = (artistScrollX + 1) % (artistWidthPx * 2 + METER_W + TEXT_SCROLL_GAP + 1);
+      artistScrollTick = true;
+      artistLineDirty = true;
     }
-    scrollTick = true;
   }
 
-  if (metaDirty || scrollTick || (titleNeedsScroll && !titleSprite.ready) || (artistNeedsScroll && !artistSprite.ready)) {
-    uint16_t textColor = paused ? tft.color565(150, 150, 150) : COLOR_TEXT;
-    uint16_t artistColor = paused ? tft.color565(105, 105, 105) : COLOR_DIM;
-    drawMetaMarquee(textColor, artistColor);
-    metaDirty = false;
+  if (titleNeedsScroll && !titleSprite.ready) {
+    titleLineDirty = true;
   }
+
+  if (artistNeedsScroll && !artistSprite.ready) {
+    artistLineDirty = true;
+  }
+
+  bool drawTitleLine = titleLineDirty;
+  bool drawArtistLine = artistLineDirty;
+
+  bool bothScrollingThisTick = titleScrollTick && artistScrollTick;
+  bool onlyScrollDirty = bothScrollingThisTick && !stateChanged && !metaDirty;
+
+  if (drawTitleLine && drawArtistLine && onlyScrollDirty) {
+    if (dualScrollDrawTitleNext) {
+      drawArtistLine = false;
+    } else {
+      drawTitleLine = false;
+    }
+    dualScrollDrawTitleNext = !dualScrollDrawTitleNext;
+  }
+
+  if (drawTitleLine || drawArtistLine) {
+    uint16_t textColor = paused ? COLOR_TEXT_PAUSED : COLOR_TEXT;
+    uint16_t artistColor = paused ? COLOR_DIM_PAUSED : COLOR_DIM;
+    drawMetaMarquee(textColor, artistColor, drawTitleLine, drawArtistLine);
+  }
+}
+
+void drawFpsOverlay() {
+  int16_t shownFps = static_cast<int16_t>(perfFps + 0.5f);
+  if (shownFps == perfLastDrawnFps) {
+    return;
+  }
+
+  perfLastDrawnFps = shownFps;
+
+  char buf[12];
+  snprintf(buf, sizeof(buf), "FPS:%4d", shownFps);
+
+  tft.startWrite();
+  tft.fillRect(PERF_FPS_X, PERF_OVERLAY_Y, PERF_FPS_W, PERF_OVERLAY_H, COLOR_BG);
+  tft.setTextSize(1);
+  tft.setTextColor(COLOR_PERF_TEXT, COLOR_BG);
+  tft.setCursor(PERF_FPS_X + 2, PERF_OVERLAY_Y + 2);
+  tft.print(buf);
+  tft.endWrite();
+
+  perfCountRect(PERF_FPS_W, PERF_OVERLAY_H);
+}
+
+void drawRamOverlay() {
+  char buf[20];
+  snprintf(buf, sizeof(buf), " RAM:%3uk/%2u%%",
+           static_cast<unsigned>(perfRamUsedKb),
+           static_cast<unsigned>(perfRamUsedPercent));
+
+  tft.startWrite();
+  tft.fillRect(PERF_RAM_X, PERF_OVERLAY_Y, PERF_RAM_W, PERF_OVERLAY_H, COLOR_BG);
+  tft.setTextSize(1);
+  tft.setTextColor(COLOR_PERF_TEXT, COLOR_BG);
+  tft.setCursor(PERF_RAM_X, PERF_OVERLAY_Y + 2);
+  tft.print(buf);
+  tft.endWrite();
+
+  perfCountRect(PERF_RAM_W, PERF_OVERLAY_H);
+}
+
+bool updateRamStatsIfNeeded(uint32_t nowMs) {
+  if (perfRamLastSampleMs != 0 && (nowMs - perfRamLastSampleMs) < PERF_RAM_INTERVAL_MS) {
+    return false;
+  }
+
+  uint32_t totalHeap = ESP.getHeapSize();
+  uint32_t freeHeap = ESP.getFreeHeap();
+  uint32_t usedHeap = totalHeap > freeHeap ? totalHeap - freeHeap : 0;
+
+  perfRamUsedKb = usedHeap / 1024;
+  perfRamUsedPercent = totalHeap > 0
+                           ? static_cast<uint8_t>((usedHeap * 100UL) / totalHeap)
+                           : 0;
+
+  perfRamLastSampleMs = nowMs;
+  perfRamDirty = true;
+  return true;
+}
+
+void updatePerformanceOverlay(bool frameDrawn) {
+  if (!SHOW_PERF_OVERLAY) {
+    return;
+  }
+
+  if (frameDrawn) {
+    ++perfFrameCount;
+  }
+
+  uint32_t nowMs = millis();
+
+  if (updateRamStatsIfNeeded(nowMs) || perfRamDirty) {
+    drawRamOverlay();
+    perfRamDirty = false;
+  }
+
+  if (perfLastSampleMs == 0) {
+    perfLastSampleMs = nowMs;
+    perfSpiBytes = 0;
+    return;
+  }
+
+  uint32_t elapsed = nowMs - perfLastSampleMs;
+  if (elapsed < PERF_OVERLAY_INTERVAL_MS) {
+    return;
+  }
+
+  float rawFps = static_cast<float>(perfFrameCount) * 1000.0f / static_cast<float>(elapsed);
+  float rawSpiKbps = static_cast<float>(perfSpiBytes) / 1024.0f * 1000.0f / static_cast<float>(elapsed);
+
+  if (perfFps <= 0.0f) {
+    perfFps = rawFps;
+  } else {
+    perfFps += (rawFps - perfFps) * PERF_FPS_SMOOTHING;
+  }
+
+  if (perfSpiKbps <= 0.0f) {
+    perfSpiKbps = rawSpiKbps;
+  } else {
+    perfSpiKbps += (rawSpiKbps - perfSpiKbps) * PERF_SPI_SMOOTHING;
+  }
+
+  perfFrameCount = 0;
+  perfSpiBytes = 0;
+  perfLastSampleMs = nowMs;
+
+  drawFpsOverlay();
+  drawSpiOverlay();
 }
 
 void setup() {
@@ -1068,7 +1551,12 @@ void setup() {
 void loop() {
   restoreA2dpVolumeIfNeeded();
   saveA2dpVolumeIfNeeded();
-  computeSpectrum();
+
+  bool spectrumUpdated = computeSpectrum();
+
   drawSpectrum();
+
+  updatePerformanceOverlay(spectrumUpdated);
+
   delay(0);
 }
