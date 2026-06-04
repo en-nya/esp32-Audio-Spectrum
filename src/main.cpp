@@ -31,8 +31,8 @@ constexpr float WINDOW_GAIN = 0.54f;
 constexpr float FFT_SCALE = 2.0f / (FFT_SIZE * WINDOW_GAIN);
 constexpr int SNAPSHOT_HOP = FFT_SIZE / 4;
 constexpr int RING_FRAMES = FFT_SIZE + SNAPSHOT_HOP;
-constexpr float HF_TILT_START_HZ = 2000.0f;
-constexpr float HF_TILT_DB_PER_OCT = 3.0f;
+constexpr float HF_TILT_START_HZ = 1000.0f;
+constexpr float HF_TILT_DB_PER_OCT = 1.5f;
 
 static const float centers[BANDS] = {
     50.0f, 63.0f, 80.0f, 100.0f,
@@ -40,9 +40,9 @@ static const float centers[BANDS] = {
     315.0f, 400.0f, 500.0f, 630.0f,
     800.0f, 1000.0f, 1250.0f, 1600.0f,
     2000.0f, 2500.0f, 3150.0f, 4000.0f,
-    5000.0f, 6300.0f, 8000.0f, 10000.0f,
-    11200.0f, 12500.0f, 14000.0f, 16000.0f,
-    17000.0f, 18000.0f, 19000.0f, 20000.0f
+    5000.0f, 6300.0f, 8000.0f, 9000.0f,
+    10000.0f, 10800.0f, 11600.0f, 12500.0f,
+    13400.0f, 14200.0f, 15000.0f, 16000.0f
 };
 
 constexpr int DRAW_W = SCREEN_WIDTH - MARGIN_L - MARGIN_R;
@@ -1203,11 +1203,11 @@ bool computeSpectrum() {
     float target = norm * MAX_SEG;
 
     if (target > barNow[i]) {
-      barNow[i] += (target - barNow[i]) * 0.75f;
+      barNow[i] += (target - barNow[i]) * 0.80f;
     } else {
       float diff = barNow[i] - target;
       float fullness = barNow[i] / MAX_SEG;
-      float release = 0.25f + diff * 0.35f + fullness * fullness * 1.65f;
+      float release = 0.25f + diff * 0.35f + fullness * fullness * 2.35f;
 
       if (release > diff) {
         release = diff;
@@ -1286,9 +1286,9 @@ void drawMetaMarqueeLine(int y, const std::string &text, int16_t scrollX, uint16
   perfCountRect(METER_W, clearH);
 }
 
-bool drawMetaMarquee(uint16_t titleColor, uint16_t artistColor, bool drawTitleLine, bool drawArtistLine) {
+void drawMetaMarquee(uint16_t titleColor, uint16_t artistColor, bool drawTitleLine, bool drawArtistLine) {
   if (!drawTitleLine && !drawArtistLine) {
-    return false;
+    return;
   }
 
   tft.startWrite();
@@ -1312,12 +1312,11 @@ bool drawMetaMarquee(uint16_t titleColor, uint16_t artistColor, bool drawTitleLi
   }
 
   metaDirty = titleLineDirty || artistLineDirty;
-  return true;
 }
 
-bool updateMeterRow(int y, int nowValue, int &prevValue) {
+void updateMeterRow(int y, int nowValue, int &prevValue) {
   if (nowValue == prevValue) {
-    return false;
+    return;
   }
 
   if (nowValue > prevValue) {
@@ -1331,12 +1330,9 @@ bool updateMeterRow(int y, int nowValue, int &prevValue) {
   }
 
   prevValue = nowValue;
-  return true;
 }
 
-bool drawSpectrum() {
-  bool didDraw = false;
-
+void drawSpectrum() {
   tft.startWrite();
 
   for (int i = 0; i < BANDS; ++i) {
@@ -1352,7 +1348,6 @@ bool drawSpectrum() {
         tft.fillRect(x, y, BAR_W, SEG_H, spectrumCellColor(s, newSeg, newPeakSeg));
         perfCountRect(BAR_W, SEG_H);
       }
-      didDraw = true;
     } else {
       int minSeg = min(newSeg, oldSeg);
       int maxSeg = max(newSeg, oldSeg);
@@ -1361,21 +1356,18 @@ bool drawSpectrum() {
         int y = BAR_BASE_Y - s * SEG_PITCH;
         tft.fillRect(x, y, BAR_W, SEG_H, spectrumCellColor(s, newSeg, newPeakSeg));
         perfCountRect(BAR_W, SEG_H);
-        didDraw = true;
       }
 
       if (oldPeakSeg > 0 && oldPeakSeg != newPeakSeg) {
         int yOldPeak = BAR_BASE_Y - oldPeakSeg * SEG_PITCH;
         tft.fillRect(x, yOldPeak, BAR_W, SEG_H, spectrumCellColor(oldPeakSeg, newSeg, newPeakSeg));
         perfCountRect(BAR_W, SEG_H);
-        didDraw = true;
       }
 
-      if (newPeakSeg > 0 && oldPeakSeg != newPeakSeg) {
+      if (newPeakSeg > 0) {
         int yNewPeak = BAR_BASE_Y - newPeakSeg * SEG_PITCH;
         tft.fillRect(x, yNewPeak, BAR_W, SEG_H, spectrumCellColor(newPeakSeg, newSeg, newPeakSeg));
         perfCountRect(BAR_W, SEG_H);
-        didDraw = true;
       }
     }
 
@@ -1391,12 +1383,10 @@ bool drawSpectrum() {
   int lNow = static_cast<int>(leftMeterSmoothed * meterFillMax);
   int rNow = static_cast<int>(rightMeterSmoothed * meterFillMax);
 
-  didDraw |= updateMeterRow(L_METER_Y, lNow, leftMeterPrev);
-  didDraw |= updateMeterRow(R_METER_Y, rNow, rightMeterPrev);
+  updateMeterRow(L_METER_Y, lNow, leftMeterPrev);
+  updateMeterRow(R_METER_Y, rNow, rightMeterPrev);
 
   tft.endWrite();
-
-
 
   std::string t;
   std::string a;
@@ -1480,11 +1470,10 @@ bool drawSpectrum() {
   if (drawTitleLine || drawArtistLine) {
     uint16_t textColor = paused ? COLOR_TEXT_PAUSED : COLOR_TEXT;
     uint16_t artistColor = paused ? COLOR_DIM_PAUSED : COLOR_DIM;
-    didDraw |= drawMetaMarquee(textColor, artistColor, drawTitleLine, drawArtistLine);
+    drawMetaMarquee(textColor, artistColor, drawTitleLine, drawArtistLine);
   }
-
-  return didDraw;
 }
+
 void drawFpsOverlay() {
   int16_t shownFps = static_cast<int16_t>(perfFps + 0.5f);
   if (shownFps == perfLastDrawnFps) {
@@ -1660,11 +1649,11 @@ void loop() {
   restoreA2dpVolumeIfNeeded();
   saveA2dpVolumeIfNeeded();
 
-  computeSpectrum();
+  bool spectrumUpdated = computeSpectrum();
 
-  bool visualFrameDrawn = drawSpectrum();
+  drawSpectrum();
 
-  updatePerformanceOverlay(visualFrameDrawn);
+  updatePerformanceOverlay(spectrumUpdated);
 
   delay(0);
 }
