@@ -1286,9 +1286,9 @@ void drawMetaMarqueeLine(int y, const std::string &text, int16_t scrollX, uint16
   perfCountRect(METER_W, clearH);
 }
 
-void drawMetaMarquee(uint16_t titleColor, uint16_t artistColor, bool drawTitleLine, bool drawArtistLine) {
+bool drawMetaMarquee(uint16_t titleColor, uint16_t artistColor, bool drawTitleLine, bool drawArtistLine) {
   if (!drawTitleLine && !drawArtistLine) {
-    return;
+    return false;
   }
 
   tft.startWrite();
@@ -1312,11 +1312,12 @@ void drawMetaMarquee(uint16_t titleColor, uint16_t artistColor, bool drawTitleLi
   }
 
   metaDirty = titleLineDirty || artistLineDirty;
+  return true;
 }
 
-void updateMeterRow(int y, int nowValue, int &prevValue) {
+bool updateMeterRow(int y, int nowValue, int &prevValue) {
   if (nowValue == prevValue) {
-    return;
+    return false;
   }
 
   if (nowValue > prevValue) {
@@ -1330,9 +1331,12 @@ void updateMeterRow(int y, int nowValue, int &prevValue) {
   }
 
   prevValue = nowValue;
+  return true;
 }
 
-void drawSpectrum() {
+bool drawSpectrum() {
+  bool didDraw = false;
+
   tft.startWrite();
 
   for (int i = 0; i < BANDS; ++i) {
@@ -1348,6 +1352,7 @@ void drawSpectrum() {
         tft.fillRect(x, y, BAR_W, SEG_H, spectrumCellColor(s, newSeg, newPeakSeg));
         perfCountRect(BAR_W, SEG_H);
       }
+      didDraw = true;
     } else {
       int minSeg = min(newSeg, oldSeg);
       int maxSeg = max(newSeg, oldSeg);
@@ -1356,18 +1361,21 @@ void drawSpectrum() {
         int y = BAR_BASE_Y - s * SEG_PITCH;
         tft.fillRect(x, y, BAR_W, SEG_H, spectrumCellColor(s, newSeg, newPeakSeg));
         perfCountRect(BAR_W, SEG_H);
+        didDraw = true;
       }
 
       if (oldPeakSeg > 0 && oldPeakSeg != newPeakSeg) {
         int yOldPeak = BAR_BASE_Y - oldPeakSeg * SEG_PITCH;
         tft.fillRect(x, yOldPeak, BAR_W, SEG_H, spectrumCellColor(oldPeakSeg, newSeg, newPeakSeg));
         perfCountRect(BAR_W, SEG_H);
+        didDraw = true;
       }
 
-      if (newPeakSeg > 0) {
+      if (newPeakSeg > 0 && oldPeakSeg != newPeakSeg) {
         int yNewPeak = BAR_BASE_Y - newPeakSeg * SEG_PITCH;
         tft.fillRect(x, yNewPeak, BAR_W, SEG_H, spectrumCellColor(newPeakSeg, newSeg, newPeakSeg));
         perfCountRect(BAR_W, SEG_H);
+        didDraw = true;
       }
     }
 
@@ -1383,10 +1391,12 @@ void drawSpectrum() {
   int lNow = static_cast<int>(leftMeterSmoothed * meterFillMax);
   int rNow = static_cast<int>(rightMeterSmoothed * meterFillMax);
 
-  updateMeterRow(L_METER_Y, lNow, leftMeterPrev);
-  updateMeterRow(R_METER_Y, rNow, rightMeterPrev);
+  didDraw |= updateMeterRow(L_METER_Y, lNow, leftMeterPrev);
+  didDraw |= updateMeterRow(R_METER_Y, rNow, rightMeterPrev);
 
   tft.endWrite();
+
+
 
   std::string t;
   std::string a;
@@ -1470,10 +1480,11 @@ void drawSpectrum() {
   if (drawTitleLine || drawArtistLine) {
     uint16_t textColor = paused ? COLOR_TEXT_PAUSED : COLOR_TEXT;
     uint16_t artistColor = paused ? COLOR_DIM_PAUSED : COLOR_DIM;
-    drawMetaMarquee(textColor, artistColor, drawTitleLine, drawArtistLine);
+    didDraw |= drawMetaMarquee(textColor, artistColor, drawTitleLine, drawArtistLine);
   }
-}
 
+  return didDraw;
+}
 void drawFpsOverlay() {
   int16_t shownFps = static_cast<int16_t>(perfFps + 0.5f);
   if (shownFps == perfLastDrawnFps) {
@@ -1649,11 +1660,11 @@ void loop() {
   restoreA2dpVolumeIfNeeded();
   saveA2dpVolumeIfNeeded();
 
-  bool spectrumUpdated = computeSpectrum();
+  computeSpectrum();
 
-  drawSpectrum();
+  bool visualFrameDrawn = drawSpectrum();
 
-  updatePerformanceOverlay(spectrumUpdated);
+  updatePerformanceOverlay(visualFrameDrawn);
 
   delay(0);
 }
