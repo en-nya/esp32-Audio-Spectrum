@@ -65,19 +65,20 @@ constexpr int R_METER_Y = 168;
 constexpr int META_Y_TITLE = 198;
 constexpr int META_Y_ARTIST = 218;
 constexpr int META_H = 16;
-constexpr char FONT_BIN_PATH[] = "/font/unifont-15.0.01_16px.bin";
+constexpr char TITLE_FONT_BIN_PATH[] = "/font/unifont-15.0.01_16px.bin";
+constexpr char ARTIST_FONT_BIN_PATH[] = "/font/fusion-pixel_12px.bin";
 
-constexpr size_t FONT_CACHE_SLOTS = 96;
+constexpr size_t FONT_CACHE_SLOTS = 48;
 constexpr size_t FONT_CACHE_MAX_BITMAP = 96;
 constexpr size_t FONT_MISSING_CACHE_SLOTS = 128;
 constexpr int SPACE_ADVANCE = 6;
 constexpr int TEXT_PAD_X = 2;
 constexpr int UNKNOWN_GLYPH_ADVANCE = 8;
 constexpr int TEXT_SCROLL_GAP = 10;
-constexpr uint16_t TEXT_RENDER_W = 1536;
-constexpr uint16_t TEXT_RENDER_H = 24;
-constexpr uint32_t META_SCROLL_INTERVAL_MS = 64;
-constexpr uint32_t META_SCROLL_INTERVAL_DUAL_MS = 96;
+constexpr uint16_t TEXT_RENDER_W = 1280;
+constexpr uint16_t TEXT_RENDER_H = 18;
+constexpr uint32_t META_SCROLL_INTERVAL_MS = 40;
+constexpr uint32_t META_SCROLL_INTERVAL_DUAL_MS = 50;
 
 constexpr float PEAK_DROP_PER_FRAME = 0.5f;
 constexpr float ATTACK_PER_FRAME = 3.5f;
@@ -105,7 +106,7 @@ constexpr uint16_t COLOR_DIM_PAUSED = 0x6B4D;
 constexpr uint16_t COLOR_PERF_TEXT = 0x9CF3;
 
 constexpr uint32_t META_PREHEAT_BUDGET_MS = 2;
-constexpr int META_PREHEAT_MAX_GLYPHS_PER_LOOP = 3;
+constexpr int META_PREHEAT_MAX_GLYPHS_PER_LOOP = 1;
 constexpr bool SHOW_PERF_OVERLAY = true;
 constexpr uint32_t PERF_OVERLAY_INTERVAL_MS = 100;
 constexpr uint32_t PERF_RAM_INTERVAL_MS = 10000;
@@ -116,7 +117,7 @@ constexpr int PERF_OVERLAY_H = 12;
 constexpr int PERF_FPS_X = PERF_OVERLAY_X;
 constexpr int PERF_FPS_W = 54;
 constexpr int PERF_RAM_X = PERF_FPS_X + PERF_FPS_W;
-constexpr int PERF_RAM_W = 96;
+constexpr int PERF_RAM_W = 84;
 constexpr int PERF_SPI_X = PERF_RAM_X + PERF_RAM_W;
 constexpr int PERF_SPI_W = SCREEN_WIDTH - PERF_SPI_X;
 constexpr float PERF_SPI_SMOOTHING = 0.35f;
@@ -180,8 +181,8 @@ bool artistLineDirty = true;
 bool dualScrollDrawTitleNext = true;
 
 bool sdOk = false;
-bool extFontPresent = false;
-bool bitmapFontReady = false;
+bool titleFontPresent = false;
+bool artistFontPresent = false;
 
 bool a2dpConnected = false;
 bool volumeRestorePending = false;
@@ -228,6 +229,25 @@ struct CachedGlyph {
   uint8_t bitmap[FONT_CACHE_MAX_BITMAP];
 };
 
+constexpr size_t FONT_BMP_PAGE_CACHE_SLOTS = 256;
+struct FontPageRange {
+  bool valid;
+  uint32_t start;
+  uint32_t end;
+};
+
+struct BitmapFont {
+  BitmapFontHeader header = {};
+  File indexFile;
+  CachedGlyph glyphCache[FONT_CACHE_SLOTS] = {};
+  uint32_t missingGlyphCache[FONT_MISSING_CACHE_SLOTS] = {};
+  FontPageRange bmpPageCache[FONT_BMP_PAGE_CACHE_SLOTS] = {};
+  size_t nextCacheSlot = 0;
+  size_t nextMissingGlyphSlot = 0;
+  bool ready = false;
+};
+
+
 struct TextSpriteCache {
   std::string text;
   uint16_t color = COLOR_TEXT;
@@ -259,16 +279,12 @@ struct MetaPreheatState {
   TextPreheatLine artistLine;
 };
 
-BitmapFontHeader fontHeader = {};
-File fontIndexFile;
-CachedGlyph glyphCache[FONT_CACHE_SLOTS] = {};
-uint32_t missingGlyphCache[FONT_MISSING_CACHE_SLOTS] = {};
-size_t nextMissingGlyphSlot = 0;
+BitmapFont titleFont;
+BitmapFont artistFont;
 TextSpriteCache titleSprite;
 TextSpriteCache artistSprite;
 LineCanvasCache titleLineCanvas;
 LineCanvasCache artistLineCanvas;
-size_t nextCacheSlot = 0;
 Print *a2dpNullOutput = nullptr;
 MetaPreheatState metaPreheat;
 uint32_t perfFrameCount = 0;
@@ -298,7 +314,7 @@ void drawSpiOverlay() {
   perfLastDrawnSpiKbps = shownKbps;
 
   char buf[18];
-  snprintf(buf, sizeof(buf), " LCD:%4uK",
+  snprintf(buf, sizeof(buf), " LCD:%4uKbps",
            static_cast<unsigned>(shownKbps));
 
   tft.startWrite();
@@ -342,36 +358,36 @@ int textTopOffset() {
   return 0;
 }
 
-int bitmapFontLineHeight() {
-  return bitmapFontReady ? (fontHeader.ascent + fontHeader.descent) : META_H;
+int bitmapFontLineHeight(BitmapFont &font) {
+  return font.ready ? (font.header.ascent + font.header.descent) : META_H;
 }
 
-bool isMissingGlyphCached(uint32_t cp) {
+bool isMissingGlyphCached(BitmapFont &font, uint32_t cp) {
   if (cp == 0) {
     return true;
   }
 
   for (size_t i = 0; i < FONT_MISSING_CACHE_SLOTS; ++i) {
-    if (missingGlyphCache[i] == cp) {
+    if (font.missingGlyphCache[i] == cp) {
       return true;
     }
   }
   return false;
 }
 
-void rememberMissingGlyph(uint32_t cp) {
-  if (cp == 0 || isMissingGlyphCached(cp)) {
+void rememberMissingGlyph(BitmapFont &font, uint32_t cp) {
+  if (cp == 0 || isMissingGlyphCached(font, cp)) {
     return;
   }
 
-  missingGlyphCache[nextMissingGlyphSlot] = cp;
-  nextMissingGlyphSlot = (nextMissingGlyphSlot + 1) % FONT_MISSING_CACHE_SLOTS;
+  font.missingGlyphCache[font.nextMissingGlyphSlot] = cp;
+  font.nextMissingGlyphSlot = (font.nextMissingGlyphSlot + 1) % FONT_MISSING_CACHE_SLOTS;
 }
 
-void clearMissingGlyphCache() {
-  nextMissingGlyphSlot = 0;
+void clearMissingGlyphCache(BitmapFont &font) {
+  font.nextMissingGlyphSlot = 0;
   for (size_t i = 0; i < FONT_MISSING_CACHE_SLOTS; ++i) {
-    missingGlyphCache[i] = 0;
+    font.missingGlyphCache[i] = 0;
   }
 }
 
@@ -385,64 +401,137 @@ bool isUnicodeSpace(uint32_t cp) {
          (cp >= 0x2000 && cp <= 0x200A);
 }
 
-bool loadBitmapFont() {
+bool loadBitmapFont(BitmapFont &font, const char *path) {
+  font.ready = false;
   if (!sdOk) {
     return false;
   }
 
-  fontIndexFile.close();
-  fontIndexFile = SD.open(FONT_BIN_PATH, FILE_READ);
-  if (!fontIndexFile) {
+  font.indexFile.close();
+  font.indexFile = SD.open(path, FILE_READ);
+  if (!font.indexFile) {
     return false;
   }
 
-  if (!readExact(fontIndexFile, &fontHeader, sizeof(fontHeader))) {
-    fontIndexFile.close();
+  if (!readExact(font.indexFile, &font.header, sizeof(font.header))) {
+    font.indexFile.close();
     return false;
   }
 
-  if (memcmp(fontHeader.magic, "BFN1", 4) != 0 || fontHeader.version != 1) {
-    fontIndexFile.close();
+  if (memcmp(font.header.magic, "BFN1", 4) != 0 || font.header.version != 1) {
+    font.indexFile.close();
     return false;
   }
 
-  nextCacheSlot = 0;
+  font.nextCacheSlot = 0;
+
   for (size_t i = 0; i < FONT_CACHE_SLOTS; ++i) {
-    glyphCache[i].valid = false;
+    font.glyphCache[i].valid = false;
   }
-  clearMissingGlyphCache();
 
+  for (size_t i = 0; i < FONT_BMP_PAGE_CACHE_SLOTS; ++i) {
+    font.bmpPageCache[i].valid = false;
+    font.bmpPageCache[i].start = 0;
+    font.bmpPageCache[i].end = 0;
+  }
+
+  clearMissingGlyphCache(font);
+  font.ready = true;
   return true;
 }
 
-bool readGlyphRecord(uint32_t glyphIndex, BitmapFontGlyph &glyph) {
-  if (!fontIndexFile || glyphIndex >= fontHeader.glyphCount) {
+bool readGlyphRecord(BitmapFont &font, uint32_t glyphIndex, BitmapFontGlyph &glyph);
+
+bool lowerBoundGlyphIndex(BitmapFont &font, uint32_t cp, uint32_t &index) {
+  uint32_t lo = 0;
+  uint32_t hi = font.header.glyphCount;
+
+  while (lo < hi) {
+    uint32_t mid = lo + (hi - lo) / 2;
+    BitmapFontGlyph probe;
+    if (!readGlyphRecord(font, mid, probe)) {
+      return false;
+    }
+
+    if (probe.codepoint < cp) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+
+  index = lo;
+  return true;
+}
+
+bool getBmpPageRange(BitmapFont &font, uint32_t cp, uint32_t &lo, uint32_t &hi) {
+  if (cp > 0xFFFF) {
+    lo = 0;
+    hi = font.header.glyphCount;
+    return true;
+  }
+
+  uint32_t page = cp >> 8;
+  FontPageRange &range = font.bmpPageCache[page];
+
+  if (!range.valid) {
+    uint32_t startCp = page << 8;
+    uint32_t endCp = startCp + 0x100;
+
+    if (!lowerBoundGlyphIndex(font, startCp, range.start)) {
+      return false;
+    }
+    if (!lowerBoundGlyphIndex(font, endCp, range.end)) {
+      return false;
+    }
+
+    range.valid = true;
+  }
+
+  lo = range.start;
+  hi = range.end;
+  return true;
+}
+
+bool readGlyphRecord(BitmapFont &font, uint32_t glyphIndex, BitmapFontGlyph &glyph) {
+  if (!font.indexFile || glyphIndex >= font.header.glyphCount) {
     return false;
   }
   uint32_t recordOffset = sizeof(BitmapFontHeader) + glyphIndex * sizeof(BitmapFontGlyph);
-  if (!fontIndexFile.seek(recordOffset)) {
+  if (!font.indexFile.seek(recordOffset)) {
     return false;
   }
-  return readExact(fontIndexFile, &glyph, sizeof(glyph));
+  return readExact(font.indexFile, &glyph, sizeof(glyph));
 }
 
-bool findGlyphRecord(uint32_t cp, BitmapFontGlyph &glyph) {
-  if (!bitmapFontReady) {
+bool findGlyphRecord(BitmapFont &font, uint32_t cp, BitmapFontGlyph &glyph) {
+  if (!font.ready) {
     return false;
   }
 
   uint32_t lo = 0;
-  uint32_t hi = fontHeader.glyphCount;
+  uint32_t hi = font.header.glyphCount;
+
+  if (!getBmpPageRange(font, cp, lo, hi)) {
+    return false;
+  }
+
+  if (lo >= hi) {
+    return false;
+  }
+
   while (lo < hi) {
     uint32_t mid = lo + (hi - lo) / 2;
     BitmapFontGlyph probe;
-    if (!readGlyphRecord(mid, probe)) {
+    if (!readGlyphRecord(font, mid, probe)) {
       return false;
     }
+
     if (probe.codepoint == cp) {
       glyph = probe;
       return true;
     }
+
     if (probe.codepoint < cp) {
       lo = mid + 1;
     } else {
@@ -453,39 +542,39 @@ bool findGlyphRecord(uint32_t cp, BitmapFontGlyph &glyph) {
   return false;
 }
 
-CachedGlyph *loadCachedGlyph(uint32_t cp) {
-  if (!bitmapFontReady || isMissingGlyphCached(cp)) {
+CachedGlyph *loadCachedGlyph(BitmapFont &font, uint32_t cp) {
+  if (!font.ready || isMissingGlyphCached(font, cp)) {
     return nullptr;
   }
 
   for (size_t i = 0; i < FONT_CACHE_SLOTS; ++i) {
-    if (glyphCache[i].valid && glyphCache[i].codepoint == cp) {
-      return &glyphCache[i];
+    if (font.glyphCache[i].valid && font.glyphCache[i].codepoint == cp) {
+      return &font.glyphCache[i];
     }
   }
 
   BitmapFontGlyph glyph;
-  if (!findGlyphRecord(cp, glyph)) {
-    rememberMissingGlyph(cp);
+  if (!findGlyphRecord(font, cp, glyph)) {
+    rememberMissingGlyph(font, cp);
     return nullptr;
   }
 
   if (glyph.bitmapSize > FONT_CACHE_MAX_BITMAP) {
-    rememberMissingGlyph(cp);
+    rememberMissingGlyph(font, cp);
     return nullptr;
   }
 
-  if (!fontIndexFile.seek(fontHeader.dataOffset + glyph.bitmapOffset)) {
-    rememberMissingGlyph(cp);
+  if (!font.indexFile.seek(font.header.dataOffset + glyph.bitmapOffset)) {
+    rememberMissingGlyph(font, cp);
     return nullptr;
   }
 
-  CachedGlyph &slot = glyphCache[nextCacheSlot];
-  nextCacheSlot = (nextCacheSlot + 1) % FONT_CACHE_SLOTS;
+  CachedGlyph &slot = font.glyphCache[font.nextCacheSlot];
+  font.nextCacheSlot = (font.nextCacheSlot + 1) % FONT_CACHE_SLOTS;
 
-  if (!readExact(fontIndexFile, slot.bitmap, glyph.bitmapSize)) {
+  if (!readExact(font.indexFile, slot.bitmap, glyph.bitmapSize)) {
     slot.valid = false;
-    rememberMissingGlyph(cp);
+    rememberMissingGlyph(font, cp);
     return nullptr;
   }
 
@@ -536,8 +625,8 @@ uint32_t decodeUtf8Next(const std::string &text, size_t &pos) {
 }
 
 
-void warmTextGlyphCache(const std::string &text) {
-  if (!bitmapFontReady) {
+void warmTextGlyphCache(BitmapFont &font, const std::string &text) {
+  if (!font.ready) {
     return;
   }
 
@@ -550,12 +639,12 @@ void warmTextGlyphCache(const std::string &text) {
     if (isUnicodeSpace(cp)) {
       continue;
     }
-    loadCachedGlyph(cp);
+    loadCachedGlyph(font, cp);
   }
 }
 
-int measureUtf8Text(const std::string &text) {
-  if (!bitmapFontReady) {
+int measureUtf8Text(BitmapFont &font, const std::string &text) {
+  if (!font.ready) {
     return tft.textWidth(text.c_str());
   }
 
@@ -570,23 +659,23 @@ int measureUtf8Text(const std::string &text) {
       width += SPACE_ADVANCE;
       continue;
     }
-    CachedGlyph *glyph = loadCachedGlyph(cp);
+    CachedGlyph *glyph = loadCachedGlyph(font, cp);
     width += glyph ? glyph->glyph.advance : UNKNOWN_GLYPH_ADVANCE;
   }
   return width;
 }
 
-int measureCodepointAdvance(uint32_t cp) {
+int measureCodepointAdvance(BitmapFont &font, uint32_t cp) {
   if (isUnicodeSpace(cp)) {
     return SPACE_ADVANCE;
   }
 
-  if (!bitmapFontReady) {
+  if (!font.ready) {
     char ascii[2] = { static_cast<char>(cp < 0x80 ? cp : '?'), 0 };
     return tft.textWidth(ascii);
   }
 
-  CachedGlyph *glyph = loadCachedGlyph(cp);
+  CachedGlyph *glyph = loadCachedGlyph(font, cp);
   return glyph ? glyph->glyph.advance : UNKNOWN_GLYPH_ADVANCE;
 }
 
@@ -605,12 +694,12 @@ void beginMetaPreheat(const std::string &title, const std::string &artist) {
   resetTextPreheatLine(metaPreheat.artistLine, artist);
 }
 
-bool processTextPreheatLine(TextPreheatLine &line, uint32_t deadlineMs, int &glyphBudget) {
+bool processTextPreheatLine(BitmapFont &font, TextPreheatLine &line, uint32_t deadlineMs, int &glyphBudget) {
   if (line.done) {
     return true;
   }
 
-  if (!bitmapFontReady) {
+  if (!font.ready) {
     line.width = max(1, tft.textWidth(line.text.c_str()));
     line.done = true;
     return true;
@@ -622,7 +711,7 @@ bool processTextPreheatLine(TextPreheatLine &line, uint32_t deadlineMs, int &gly
       break;
     }
 
-    line.width += measureCodepointAdvance(cp);
+    line.width += measureCodepointAdvance(font, cp);
     --glyphBudget;
 
     if ((int32_t)(millis() - deadlineMs) >= 0) {
@@ -670,8 +759,8 @@ void processMetaPreheat(uint32_t nowMs) {
   uint32_t deadlineMs = nowMs + META_PREHEAT_BUDGET_MS;
   int glyphBudget = META_PREHEAT_MAX_GLYPHS_PER_LOOP;
 
-  processTextPreheatLine(metaPreheat.titleLine, deadlineMs, glyphBudget);
-  processTextPreheatLine(metaPreheat.artistLine, deadlineMs, glyphBudget);
+  processTextPreheatLine(titleFont, metaPreheat.titleLine, deadlineMs, glyphBudget);
+  processTextPreheatLine(artistFont, metaPreheat.artistLine, deadlineMs, glyphBudget);
 
   if (metaPreheat.titleLine.done && metaPreheat.artistLine.done) {
     commitMetaPreheat(nowMs);
@@ -710,8 +799,8 @@ void drawFallbackQuestionTo(LovyanGFX *target, int x, int topY, uint16_t color) 
   }
 }
 
-void drawUtf8TextTo(LovyanGFX *target, int x, int topY, const std::string &text, uint16_t color) {
-  if (!bitmapFontReady) {
+void drawUtf8TextTo(BitmapFont &font, LovyanGFX *target, int x, int topY, const std::string &text, uint16_t color) {
+  if (!font.ready) {
     target->setTextColor(color, COLOR_BG);
     target->setCursor(x, topY);
     target->print(text.c_str());
@@ -729,7 +818,7 @@ void drawUtf8TextTo(LovyanGFX *target, int x, int topY, const std::string &text,
       penX += SPACE_ADVANCE;
       continue;
     }
-    CachedGlyph *glyph = loadCachedGlyph(cp);
+    CachedGlyph *glyph = loadCachedGlyph(font, cp);
     if (glyph) {
       const BitmapFontGlyph &g = glyph->glyph;
       int drawX = penX + g.offsetX;
@@ -760,11 +849,11 @@ void drawUtf8TextTo(LovyanGFX *target, int x, int topY, const std::string &text,
   }
 }
 
-void drawUtf8Text(int x, int topY, const std::string &text, uint16_t color) {
-  drawUtf8TextTo(&tft, x, topY, text, color);
+void drawUtf8Text(BitmapFont &font, int x, int topY, const std::string &text, uint16_t color) {
+  drawUtf8TextTo(font, &tft, x, topY, text, color);
 }
 
-void ensureTextSprite(TextSpriteCache &cache, const std::string &text, uint16_t color) {
+void ensureTextSprite(BitmapFont &font, TextSpriteCache &cache, const std::string &text, uint16_t color) {
   if (cache.ready && cache.text == text && cache.color == color) {
     return;
   }
@@ -772,18 +861,18 @@ void ensureTextSprite(TextSpriteCache &cache, const std::string &text, uint16_t 
   cache.ready = false;
   cache.text = text;
   cache.color = color;
-  cache.width = max(1, measureUtf8Text(text));
+  cache.width = max(1, measureUtf8Text(font, text));
   cache.baseline = textTopOffset();
   int spriteWidth = min<int>(TEXT_RENDER_W, max(METER_W + TEXT_PAD_X * 2, cache.width + TEXT_PAD_X * 2));
   cache.renderWidth = spriteWidth;
-  int spriteHeight = max<int>(TEXT_RENDER_H, bitmapFontLineHeight() + 6);
+  int spriteHeight = max<int>(TEXT_RENDER_H, bitmapFontLineHeight(font) + 4);
   cache.sprite.deleteSprite();
   cache.sprite.setColorDepth(16);
   if (!cache.sprite.createSprite(spriteWidth, spriteHeight)) {
     return;
   }
   cache.sprite.fillSprite(COLOR_BG);
-  drawUtf8TextTo(&cache.sprite, TEXT_PAD_X, cache.baseline + 1, text, color);
+  drawUtf8TextTo(font, &cache.sprite, TEXT_PAD_X, cache.baseline + 1, text, color);
   cache.ready = true;
 }
 
@@ -1110,15 +1199,15 @@ bool computeSpectrum() {
     float rms = sqrtf(pwr / max(1, n));
     float db = 20.0f * log10f(rms + 1e-12f) + bandTiltDb[i];
 
-    float norm = constrain((db + 70.0f) / 55.0f, 0.0f, 1.0f);
+    float norm = constrain((db + 70.0f) / 65.0f, 0.0f, 1.0f);
     float target = norm * MAX_SEG;
 
     if (target > barNow[i]) {
-      barNow[i] += (target - barNow[i]) * 0.50f;
+      barNow[i] += (target - barNow[i]) * 0.75f;
     } else {
       float diff = barNow[i] - target;
       float fullness = barNow[i] / MAX_SEG;
-      float release = 0.10f + diff * 0.20f + fullness * fullness * 1.25f;
+      float release = 0.25f + diff * 0.35f + fullness * fullness * 1.65f;
 
       if (release > diff) {
         release = diff;
@@ -1129,7 +1218,7 @@ bool computeSpectrum() {
       if (barNow[i] < 0.0f) {
         barNow[i] = 0.0f;
       }
-    }
+}
 
     if (barNow[i] > peakNow[i]) {
       peakNow[i] = barNow[i];
@@ -1146,7 +1235,8 @@ bool computeSpectrum() {
 }
 
 void drawMetaMarqueeLine(int y, const std::string &text, int16_t scrollX, uint16_t color, int16_t widthPx) {
-  int lineHeight = bitmapFontLineHeight();
+  BitmapFont &font = (y == META_Y_TITLE) ? titleFont : artistFont;
+  int lineHeight = bitmapFontLineHeight(font);
   int topY = y - 10;
   int clearH = max(META_H, lineHeight + 2);
   int textY = 1;
@@ -1169,7 +1259,7 @@ void drawMetaMarqueeLine(int y, const std::string &text, int16_t scrollX, uint16
       x = MARGIN_L + baseX;
     }
 
-    drawUtf8Text(x, topY, text, color);
+    drawUtf8Text(font, x, topY, text, color);
     tft.clearClipRect();
     return;
   }
@@ -1177,9 +1267,9 @@ void drawMetaMarqueeLine(int y, const std::string &text, int16_t scrollX, uint16
   lineCanvas.sprite.fillSprite(COLOR_BG);
 
   if (widthPx <= METER_W) {
-    drawUtf8TextTo(&lineCanvas.sprite, 0, textY, text, color);
+    drawUtf8TextTo(font, &lineCanvas.sprite, 0, textY, text, color);
   } else {
-    ensureTextSprite(cache, text, color);
+    ensureTextSprite(font, cache, text, color);
 
     int baseX = -scrollX;
     if (scrollX > widthPx) {
@@ -1188,7 +1278,7 @@ void drawMetaMarqueeLine(int y, const std::string &text, int16_t scrollX, uint16
     if (cache.ready) {
       drawTextSpriteTo(cache, lineCanvas.sprite, baseX - TEXT_PAD_X, textY);
     } else {
-      drawUtf8TextTo(&lineCanvas.sprite, baseX, textY, text, color);
+      drawUtf8TextTo(font, &lineCanvas.sprite, baseX, textY, text, color);
     }
   }
 
@@ -1512,15 +1602,22 @@ void setup() {
   sdSpi.begin(SD_SCLK, SD_MISO, SD_MOSI, SD_CS);
   sdOk = SD.begin(SD_CS, sdSpi, 36000000);
   if (sdOk) {
-    extFontPresent = SD.exists(FONT_BIN_PATH);
-    if (extFontPresent) {
-      bitmapFontReady = loadBitmapFont();
+    titleFontPresent = SD.exists(TITLE_FONT_BIN_PATH);
+    if (titleFontPresent) {
+      loadBitmapFont(titleFont, TITLE_FONT_BIN_PATH);
+    }
+
+    artistFontPresent = SD.exists(ARTIST_FONT_BIN_PATH);
+    if (artistFontPresent) {
+      loadBitmapFont(artistFont, ARTIST_FONT_BIN_PATH);
     }
   }
-  Serial.printf("SD init: %s, bitmap font bin: %s, bitmap font: %s, saved BT volume: %u\n",
+  Serial.printf("SD init: %s, title font: %s/%s, artist font: %s/%s, saved BT volume: %u\n",
                 sdOk ? "OK" : "FAIL",
-                extFontPresent ? "present" : "missing",
-                bitmapFontReady ? "ready" : "fallback",
+                titleFontPresent ? "present" : "missing",
+                titleFont.ready ? "ready" : "fallback",
+                artistFontPresent ? "present" : "missing",
+                artistFont.ready ? "ready" : "fallback",
                 savedA2dpVolume);
 
   applyTextFont();
