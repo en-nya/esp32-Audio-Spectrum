@@ -61,8 +61,8 @@ constexpr int MAX_SEG = BAR_AREA_H / SEG_PITCH;
 constexpr int METER_W = DRAW_W;
 constexpr int L_METER_Y = 156;
 constexpr int R_METER_Y = 168;
-constexpr int PROGRESS_Y = 184;
-constexpr int PROGRESS_H = 6;
+constexpr int PROGRESS_Y = 178;
+constexpr int PROGRESS_H = 5;
 constexpr int PROGRESS_W = METER_W;
 
 constexpr int META_Y_TITLE = 198;
