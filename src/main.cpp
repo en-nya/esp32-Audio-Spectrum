@@ -32,7 +32,7 @@ constexpr float FFT_SCALE = 2.0f / (FFT_SIZE * WINDOW_GAIN);
 constexpr int SNAPSHOT_HOP = FFT_SIZE / 4;
 constexpr int RING_FRAMES = FFT_SIZE + SNAPSHOT_HOP;
 constexpr float HF_TILT_START_HZ = 2000.0f;
-constexpr float HF_TILT_DB_PER_OCT = 2.0f;
+constexpr float HF_TILT_DB_PER_OCT = 3.0f;
 
 static const float centers[BANDS] = {
     50.0f, 63.0f, 80.0f, 100.0f,
