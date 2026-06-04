@@ -61,9 +61,6 @@ constexpr int MAX_SEG = BAR_AREA_H / SEG_PITCH;
 constexpr int METER_W = DRAW_W;
 constexpr int L_METER_Y = 156;
 constexpr int R_METER_Y = 168;
-constexpr int PROGRESS_Y = 178;
-constexpr int PROGRESS_H = 5;
-constexpr int PROGRESS_W = METER_W;
 
 constexpr int META_Y_TITLE = 198;
 constexpr int META_Y_ARTIST = 218;
@@ -107,9 +104,6 @@ constexpr uint16_t COLOR_SPECTRUM_CELL_DIM = 0x0420;
 constexpr uint16_t COLOR_TEXT_PAUSED = 0x94B2;
 constexpr uint16_t COLOR_DIM_PAUSED = 0x6B4D;
 constexpr uint16_t COLOR_PERF_TEXT = 0x9CF3;
-constexpr uint16_t COLOR_PROGRESS_FRAME = 0x2945;
-constexpr uint16_t COLOR_PROGRESS_FILL = 0x03FF;
-constexpr uint16_t COLOR_PROGRESS_DIM = 0x39E7;
 
 constexpr uint32_t META_PREHEAT_BUDGET_MS = 2;
 constexpr int META_PREHEAT_MAX_GLYPHS_PER_LOOP = 1;
@@ -167,12 +161,6 @@ float leftMeterSmoothed = 0.0f;
 float rightMeterSmoothed = 0.0f;
 float leftRms = 0.0f;
 float rightRms = 0.0f;
-
-volatile uint32_t trackDurationMs = 0;
-volatile uint32_t playPositionMs = 0;
-volatile uint32_t playPositionUpdatedAtMs = 0;
-int progressPrevFill = -1;
-bool progressDirty = true;
 
 volatile esp_avrc_playback_stat_t playState = ESP_AVRC_PLAYBACK_PLAYING;
 volatile esp_a2d_audio_state_t audioState = ESP_A2D_AUDIO_STATE_STOPPED;
@@ -1095,14 +1083,6 @@ void avrcPlaystatusCallback(esp_avrc_playback_stat_t playback) {
   playState = playback;
 }
 
-void avrcPlayPosCallback(uint32_t positionMs) {
-  portENTER_CRITICAL(&metaMux);
-  playPositionMs = positionMs;
-  playPositionUpdatedAtMs = millis();
-  progressDirty = true;
-  portEXIT_CRITICAL(&metaMux);
-}
-
 void a2dpConnectionStateCallback(esp_a2d_connection_state_t state, void *) {
   if (state == ESP_A2D_CONNECTION_STATE_CONNECTED) {
     a2dpConnected = true;
@@ -1161,19 +1141,11 @@ void avrcMetadataCallback(uint8_t attr_id, const uint8_t *text) {
   }
 
   std::string s(reinterpret_cast<const char *>(text));
-
   portENTER_CRITICAL(&metaMux);
   if (attr_id == ESP_AVRC_MD_ATTR_TITLE) {
     titleText = s;
-    playPositionMs = 0;
-    playPositionUpdatedAtMs = millis();
-    progressDirty = true;
   } else if (attr_id == ESP_AVRC_MD_ATTR_ARTIST) {
     artistText = s;
-  } else if (attr_id == ESP_AVRC_MD_ATTR_PLAYING_TIME) {
-    // AVRCP playing time 通常是毫秒字符串，例如 "238000"
-    trackDurationMs = static_cast<uint32_t>(strtoul(s.c_str(), nullptr, 10));
-    progressDirty = true;
   }
   portEXIT_CRITICAL(&metaMux);
 }
@@ -1210,9 +1182,6 @@ void drawStaticUI() {
   tft.setCursor(MARGIN_L - 10, R_METER_Y + 1);
   tft.print("R");
   perfCountRect(6, 8);
-
-  tft.drawRect(MARGIN_L, PROGRESS_Y, PROGRESS_W, PROGRESS_H, COLOR_PROGRESS_FRAME);
-  perfCountPixels(PROGRESS_W * 2 + PROGRESS_H * 2 - 4);
 }
 
 bool computeSpectrum() {
@@ -1249,7 +1218,7 @@ bool computeSpectrum() {
       if (barNow[i] < 0.0f) {
         barNow[i] = 0.0f;
       }
-    }
+}
 
     if (barNow[i] > peakNow[i]) {
       peakNow[i] = barNow[i];
@@ -1527,86 +1496,6 @@ void drawFpsOverlay() {
   perfCountRect(PERF_FPS_W, PERF_OVERLAY_H);
 }
 
-uint32_t estimatedPlayPositionMs(uint32_t nowMs) {
-  uint32_t duration = 0;
-  uint32_t pos = 0;
-  uint32_t updatedAt = 0;
-  esp_avrc_playback_stat_t state;
-  esp_a2d_audio_state_t audio;
-
-  portENTER_CRITICAL(&metaMux);
-  duration = trackDurationMs;
-  pos = playPositionMs;
-  updatedAt = playPositionUpdatedAtMs;
-  state = playState;
-  audio = audioState;
-  portEXIT_CRITICAL(&metaMux);
-
-  bool playing = (state == ESP_AVRC_PLAYBACK_PLAYING) &&
-                 (audio == ESP_A2D_AUDIO_STATE_STARTED);
-
-  if (playing && updatedAt != 0) {
-    pos += nowMs - updatedAt;
-  }
-
-  if (duration > 0 && pos > duration) {
-    pos = duration;
-  }
-
-  return pos;
-}
-
-void drawProgressBar() {
-  uint32_t nowMs = millis();
-
-  uint32_t duration = 0;
-  uint32_t pos = estimatedPlayPositionMs(nowMs);
-
-  portENTER_CRITICAL(&metaMux);
-  duration = trackDurationMs;
-  bool dirty = progressDirty;
-  progressDirty = false;
-  portEXIT_CRITICAL(&metaMux);
-
-  int fillMax = PROGRESS_W - 2;
-  int fill = 0;
-
-  if (duration > 0) {
-    fill = constrain(static_cast<int>((static_cast<uint64_t>(pos) * fillMax) / duration), 0, fillMax);
-  }
-
-  bool paused = (playState == ESP_AVRC_PLAYBACK_PAUSED) ||
-                (audioState != ESP_A2D_AUDIO_STATE_STARTED);
-
-  if (!dirty && fill == progressPrevFill) {
-    return;
-  }
-
-  uint16_t fillColor = paused ? COLOR_PROGRESS_DIM : COLOR_PROGRESS_FILL;
-
-  tft.startWrite();
-
-  if (progressPrevFill < 0) {
-    tft.fillRect(MARGIN_L + 1, PROGRESS_Y + 1, fillMax, PROGRESS_H - 2, COLOR_BG);
-    if (fill > 0) {
-      tft.fillRect(MARGIN_L + 1, PROGRESS_Y + 1, fill, PROGRESS_H - 2, fillColor);
-    }
-    perfCountRect(fillMax, PROGRESS_H - 2);
-  } else if (fill > progressPrevFill) {
-    tft.fillRect(MARGIN_L + 1 + progressPrevFill, PROGRESS_Y + 1,
-                 fill - progressPrevFill, PROGRESS_H - 2, fillColor);
-    perfCountRect(fill - progressPrevFill, PROGRESS_H - 2);
-  } else if (fill < progressPrevFill) {
-    tft.fillRect(MARGIN_L + 1 + fill, PROGRESS_Y + 1,
-                 progressPrevFill - fill, PROGRESS_H - 2, COLOR_BG);
-    perfCountRect(progressPrevFill - fill, PROGRESS_H - 2);
-  }
-
-  tft.endWrite();
-
-  progressPrevFill = fill;
-}
-
 void drawRamOverlay() {
   char buf[20];
   snprintf(buf, sizeof(buf), " RAM:%3uk/%2u%%",
@@ -1744,14 +1633,9 @@ void setup() {
     prevPeakSeg[i] = -1;
   }
 
-  a2dp_sink.set_avrc_metadata_attribute_mask(
-      ESP_AVRC_MD_ATTR_TITLE |
-      ESP_AVRC_MD_ATTR_ARTIST |
-      ESP_AVRC_MD_ATTR_PLAYING_TIME
-  );
+  a2dp_sink.set_avrc_metadata_attribute_mask(ESP_AVRC_MD_ATTR_TITLE | ESP_AVRC_MD_ATTR_ARTIST);
   a2dp_sink.set_avrc_metadata_callback(avrcMetadataCallback);
   a2dp_sink.set_avrc_rn_playstatus_callback(avrcPlaystatusCallback);
-  a2dp_sink.set_avrc_rn_play_pos_callback(avrcPlayPosCallback);
   a2dp_sink.set_avrc_rn_volumechange(avrcVolumeCallback);
   a2dp_sink.set_on_audio_state_changed(a2dpAudioStateCallback, nullptr);
   a2dp_sink.set_on_connection_state_changed(a2dpConnectionStateCallback, nullptr);
@@ -1768,7 +1652,6 @@ void loop() {
   bool spectrumUpdated = computeSpectrum();
 
   drawSpectrum();
-  drawProgressBar();
 
   updatePerformanceOverlay(spectrumUpdated);
 
