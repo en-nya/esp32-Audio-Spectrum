@@ -248,7 +248,7 @@ python tool/ttf2bitmap.py
 
 | 字体 | 许可 | 来源 |
 |------|------|------|
-| Unifont 15.0.01 | [SIL OFL 1.1](https://scripts.sil.org/OFL) / GPLv2+ (双许可) | [unifoundry.com](http://unifoundry.com/unifont/) |
+| Unifont 15.0.01 | [GPLv2+（含字体嵌入例外）](https://www.gnu.org/licenses/gpl-2.0.html) / [SIL OFL 1.1](https://scripts.sil.org/OFL) 双许可 | [unifoundry.com](http://unifoundry.com/unifont/) |
 | Fusion Pixel | [SIL OFL 1.1](https://scripts.sil.org/OFL) | [github.com/TakWolf/fusion-pixel-font](https://github.com/TakWolf/fusion-pixel-font) |
 
 以上字体以二进制形式独立存放于 SD 卡，与固件构成"单纯聚合"（mere aggregation），互不传染许可。
