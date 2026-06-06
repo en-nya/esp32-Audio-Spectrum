@@ -89,7 +89,7 @@ UTF-8 编码支持
 属于独立作品，互不传染许可。
 
 - **Unifont 15.0.01** (16px)
-  许可：SIL Open Font License 1.1 或 GPLv2+（双许可）
+  许可：GPLv2+（含字体嵌入例外）/ SIL Open Font License 1.1 双许可
   来源：http://unifoundry.com/unifont/
   说明：覆盖全部 Unicode BMP，适合多语言标题显示
   字体与固件之间不构成衍生作品关系。
