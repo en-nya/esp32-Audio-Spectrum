@@ -81,11 +81,12 @@ constexpr int SPACE_ADVANCE = 6;
 constexpr int TEXT_PAD_X = 2;
 constexpr int UNKNOWN_GLYPH_ADVANCE = 8;
 constexpr int TEXT_SCROLL_GAP = 10;
+constexpr int ARTIST_SCROLL_ENTRY_DELAY_PX = 16;
 constexpr uint16_t TEXT_RENDER_W = 1280;
 constexpr uint16_t TEXT_RENDER_H = 18;
 constexpr size_t META_TEXT_MAX_LEN = 128;
-constexpr uint32_t META_SCROLL_INTERVAL_MS = 40;
-constexpr uint32_t META_SCROLL_INTERVAL_DUAL_MS = 50;
+constexpr uint32_t META_SCROLL_INTERVAL_MS = 10;
+constexpr uint32_t META_SCROLL_INTERVAL_DUAL_MS = 30;
 
 // 动画响应速度
 constexpr float PEAK_DROP_PER_FRAME = 0.5f;
@@ -159,7 +160,6 @@ uint32_t perfRamLastSampleMs = 0;
 uint32_t perfRamUsedKb = 0;
 uint8_t perfRamUsedPercent = 0;
 bool snapshotPrimed = false;
-bool spectrumActiveLastLoop = false;
 uint32_t perfSpiBytes = 0;
 float perfSpiKbps = 0.0f;
 int16_t perfLastDrawnSpiKbps = -1;
@@ -201,6 +201,7 @@ bool metaDirty = true;
 bool titleLineDirty = true;
 bool artistLineDirty = true;
 bool dualScrollDrawTitleNext = true;
+bool artistScrollWaitingForTitle = false;
 
 // SD 字体加载状态
 bool sdOk = false;
@@ -338,8 +339,6 @@ int16_t perfLastDrawnFps = -1;
 bool perfRamDirty = true;
 
 // 性能统计工具
-void drawSpectrum();
-
 inline void perfCountPixels(uint32_t pixels) {
   if (SHOW_PERF_OVERLAY) {
     perfSpiBytes += pixels * 2;
@@ -799,6 +798,7 @@ void commitMetaPreheat(uint32_t nowMs) {
 
   titleScrollX = 0;
   artistScrollX = 0;
+  artistScrollWaitingForTitle = false;
   lastScrollMs = nowMs;
 
   invalidateTextSprites();
@@ -1029,7 +1029,7 @@ void buildBandMap() {
     }
 
     int n = b1 - b0 + 1;
-    bandTiltDb[i] = tiltDb + 20.0f * log10f(FFT_NORM * FFT_SCALE) - 10.0f * log10f(static_cast<float>(n));
+    bandTiltDb[i] = tiltDb + 20.0f * log10f(FFT_SCALE) - 10.0f * log10f(static_cast<float>(n));
   }
 }
 
@@ -1115,19 +1115,19 @@ void runFftFromSnapshot(float *outPowBands) {
   float mean = 0.0f;
 
   for (int i = 0; i < FFT_SIZE; ++i) {
-    float left = vReal[i];
-    float right = vImag[i];
-    float mono = 0.5f * (left + right);
+    float leftNorm = vReal[i] * FFT_NORM;
+    float rightNorm = vImag[i] * FFT_NORM;
+    float mono = 0.5f * (leftNorm + rightNorm);
 
-    leftAcc += left * left;
-    rightAcc += right * right;
+    leftAcc += leftNorm * leftNorm;
+    rightAcc += rightNorm * rightNorm;
     mean += mono;
     vReal[i] = mono;
     vImag[i] = 0.0f;
   }
 
-  leftRms = sqrtf(leftAcc / FFT_SIZE) * FFT_NORM;
-  rightRms = sqrtf(rightAcc / FFT_SIZE) * FFT_NORM;
+  leftRms = sqrtf(static_cast<float>(leftAcc / FFT_SIZE));
+  rightRms = sqrtf(static_cast<float>(rightAcc / FFT_SIZE));
   mean /= FFT_SIZE;
 
   for (int i = 0; i < (FFT_SIZE / 2); ++i) {
@@ -1272,25 +1272,6 @@ void drawStaticUI() {
   perfCountRect(6, 8);
 }
 
-bool isSpectrumActive() {
-  return playState != ESP_AVRC_PLAYBACK_PAUSED && audioState == ESP_A2D_AUDIO_STATE_STARTED;
-}
-
-void clearSpectrumState() {
-  for (int i = 0; i < BANDS; ++i) {
-    barNow[i] = 0.0f;
-    peakNow[i] = 0.0f;
-  }
-
-  leftRms = 0.0f;
-  rightRms = 0.0f;
-  leftMeterSmoothed = 0.0f;
-  rightMeterSmoothed = 0.0f;
-  snapshotPrimed = false;
-  lastSnapshotWritePos = ringWritePos;
-  drawSpectrum();
-}
-
 // 频谱数据更新
 bool computeSpectrum() {
   if (!copyLatestWindow()) {
@@ -1358,11 +1339,7 @@ void drawMetaMarqueeLine(int y, const std::string &text, int16_t scrollX, uint16
 
     int x = MARGIN_L;
     if (widthPx > METER_W) {
-      int baseX = -scrollX;
-      if (scrollX > widthPx) {
-        baseX = METER_W + TEXT_SCROLL_GAP - (scrollX - widthPx - 1);
-      }
-      x = MARGIN_L + baseX;
+      x = MARGIN_L + scrollX;
     }
 
     drawUtf8Text(font, x, topY, text, color);
@@ -1377,10 +1354,7 @@ void drawMetaMarqueeLine(int y, const std::string &text, int16_t scrollX, uint16
   } else {
     ensureTextSprite(font, cache, text, color);
 
-    int baseX = -scrollX;
-    if (scrollX > widthPx) {
-      baseX = METER_W + TEXT_SCROLL_GAP - (scrollX - widthPx);
-    }
+    int baseX = scrollX;
     if (cache.ready) {
       drawTextSpriteTo(cache, lineCanvas.sprite, baseX - TEXT_PAD_X, textY);
     } else {
@@ -1427,21 +1401,13 @@ void updateMeterRow(int y, int nowValue, int &prevValue) {
   }
 
   if (nowValue > prevValue) {
-    int w = nowValue - prevValue;
-    int x0 = MARGIN_L + 1 + prevValue;
-    const uint16_t *src = meterGradient + prevValue;
-
-    tft.setAddrWindow(x0, y + 1, w, 4);
-
-    for (int row = 0; row < 4; ++row) {
-      tft.writePixels(reinterpret_cast<const lgfx::rgb565_t *>(src), w);
+    for (int x = prevValue; x < nowValue; ++x) {
+      tft.writeFastVLine(MARGIN_L + 1 + x, y + 1, 4, meterGradient[x]);
+      perfCountRect(1, 4);
     }
-
-    perfCountRect(w, 4);
   } else {
-    int w = prevValue - nowValue;
-    tft.fillRect(MARGIN_L + 1 + nowValue, y + 1, w, 4, COLOR_BG);
-    perfCountRect(w, 4);
+    tft.fillRect(MARGIN_L + 1 + nowValue, y + 1, prevValue - nowValue, 4, COLOR_BG);
+    perfCountRect(prevValue - nowValue, 4);
   }
 
   prevValue = nowValue;
@@ -1479,7 +1445,7 @@ void drawSpectrum() {
         perfCountRect(BAR_W, SEG_H);
       }
 
-      if (newPeakSeg > 0 && newPeakSeg != oldPeakSeg) {
+      if (newPeakSeg > 0) {
         int yNewPeak = BAR_BASE_Y - newPeakSeg * SEG_PITCH;
         tft.fillRect(x, yNewPeak, BAR_W, SEG_H, spectrumCellColor(newPeakSeg, newSeg, newPeakSeg));
         perfCountRect(BAR_W, SEG_H);
@@ -1495,8 +1461,8 @@ void drawSpectrum() {
   float rNormRaw = constrain((20.0f * log10f(rightRms + 1e-7f) + 60.0f) / 45.0f, 0.0f, 1.0f);
   leftMeterSmoothed = leftMeterSmoothed * 0.85f + lNormRaw * 0.15f;
   rightMeterSmoothed = rightMeterSmoothed * 0.85f + rNormRaw * 0.15f;
-  int lNow = constrain(static_cast<int>(leftMeterSmoothed * meterFillMax), 0, meterFillMax);
-  int rNow = constrain(static_cast<int>(rightMeterSmoothed * meterFillMax), 0, meterFillMax);
+  int lNow = static_cast<int>(leftMeterSmoothed * meterFillMax);
+  int rNow = static_cast<int>(rightMeterSmoothed * meterFillMax);
 
   updateMeterRow(L_METER_Y, lNow, leftMeterPrev);
   updateMeterRow(R_METER_Y, rNow, rightMeterPrev);
@@ -1552,17 +1518,49 @@ void updateMetaDisplay(uint32_t nowMs) {
 
   if ((titleNeedsScroll || artistNeedsScroll) && (nowMs - lastScrollMs) >= scrollIntervalMs) {
     lastScrollMs = nowMs;
+    bool titleWrappedToRight = false;
 
     if (titleNeedsScroll) {
-      titleScrollX = (titleScrollX + 1) % (titleWidthPx + METER_W + TEXT_SCROLL_GAP + 1);
+      --titleScrollX;
+      if (titleScrollX <= -titleWidthPx) {
+        titleScrollX = METER_W + TEXT_SCROLL_GAP;
+        titleWrappedToRight = true;
+      }
       titleScrollTick = true;
       titleLineDirty = true;
+    } else {
+      titleScrollX = 0;
+      artistScrollWaitingForTitle = false;
     }
 
     if (artistNeedsScroll) {
-      artistScrollX = (artistScrollX + 1) % (artistWidthPx + METER_W + TEXT_SCROLL_GAP + 1);
+      if (artistScrollWaitingForTitle) {
+        if (titleWrappedToRight) {
+          artistScrollX = titleScrollX + ARTIST_SCROLL_ENTRY_DELAY_PX;
+          artistScrollWaitingForTitle = false;
+        } else {
+          artistScrollX = METER_W + TEXT_SCROLL_GAP + ARTIST_SCROLL_ENTRY_DELAY_PX;
+        }
+      } else {
+        --artistScrollX;
+        if (artistScrollX <= -artistWidthPx) {
+          if (dualScroll) {
+            if (titleWrappedToRight) {
+              artistScrollX = titleScrollX + ARTIST_SCROLL_ENTRY_DELAY_PX;
+            } else {
+              artistScrollWaitingForTitle = true;
+              artistScrollX = METER_W + TEXT_SCROLL_GAP + ARTIST_SCROLL_ENTRY_DELAY_PX;
+            }
+          } else {
+            artistScrollX = METER_W + TEXT_SCROLL_GAP;
+          }
+        }
+      }
       artistScrollTick = true;
       artistLineDirty = true;
+    } else {
+      artistScrollX = 0;
+      artistScrollWaitingForTitle = false;
     }
   }
 
@@ -1823,19 +1821,6 @@ void setup() {
 
 // 主循环：有新音频窗口才重绘频谱，其余任务按时间片处理
 void loop() {
-  bool spectrumActive = isSpectrumActive();
-
-  if (!spectrumActive) {
-    if (spectrumActiveLastLoop) {
-      clearSpectrumState();
-      spectrumActiveLastLoop = false;
-    }
-    runLowPriorityTasks(LOW_PRIORITY_TIME_SLICE_MS);
-    delay(0);
-    return;
-  }
-
-  spectrumActiveLastLoop = true;
   bool spectrumUpdated = computeSpectrum();
 
   if (spectrumUpdated) {
