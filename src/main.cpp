@@ -120,6 +120,7 @@ constexpr int META_PREHEAT_MAX_GLYPHS_PER_LOOP = 1;
 constexpr uint32_t LOW_PRIORITY_TIME_SLICE_MS = 2;
 constexpr bool SHOW_PERF_OVERLAY = true;
 constexpr uint32_t PERF_OVERLAY_INTERVAL_MS = 100;
+constexpr uint32_t PERF_SERIAL_INTERVAL_MS = 1000;
 constexpr uint32_t PERF_RAM_INTERVAL_MS = 10000;
 constexpr float PERF_FPS_SMOOTHING = 0.35f;
 constexpr int PERF_OVERLAY_X = 5;
@@ -311,6 +312,8 @@ struct TextPreheatLine {
 
 struct MetaPreheatState {
   bool active = false;
+  char titleRaw[META_TEXT_MAX_LEN] = "-";
+  char artistRaw[META_TEXT_MAX_LEN] = "-";
   std::string title;
   std::string artist;
   TextPreheatLine titleLine;
@@ -731,12 +734,16 @@ void resetTextPreheatLine(TextPreheatLine &line, const std::string &text) {
   line.done = false;
 }
 
-void beginMetaPreheat(const std::string &title, const std::string &artist) {
+void beginMetaPreheat(const char *title, const char *artist) {
   metaPreheat.active = true;
-  metaPreheat.title = title;
-  metaPreheat.artist = artist;
-  resetTextPreheatLine(metaPreheat.titleLine, title);
-  resetTextPreheatLine(metaPreheat.artistLine, artist);
+  strncpy(metaPreheat.titleRaw, title, META_TEXT_MAX_LEN - 1);
+  metaPreheat.titleRaw[META_TEXT_MAX_LEN - 1] = '\0';
+  strncpy(metaPreheat.artistRaw, artist, META_TEXT_MAX_LEN - 1);
+  metaPreheat.artistRaw[META_TEXT_MAX_LEN - 1] = '\0';
+  metaPreheat.title = metaPreheat.titleRaw;
+  metaPreheat.artist = metaPreheat.artistRaw;
+  resetTextPreheatLine(metaPreheat.titleLine, metaPreheat.title);
+  resetTextPreheatLine(metaPreheat.artistLine, metaPreheat.artist);
 }
 
 bool processTextPreheatLine(BitmapFont &font, TextPreheatLine &line, uint32_t deadlineMs, int &glyphBudget) {
@@ -1013,11 +1020,13 @@ void buildBandMap() {
     bandBinStart[i] = b0;
     bandBinEnd[i] = b1;
 
+    float tiltDb = 0.0f;
     if (c >= HF_TILT_START_HZ) {
-      bandTiltDb[i] = log2f(c / HF_TILT_START_HZ) * HF_TILT_DB_PER_OCT;
-    } else {
-      bandTiltDb[i] = 0.0f;
+      tiltDb = log2f(c / HF_TILT_START_HZ) * HF_TILT_DB_PER_OCT;
     }
+
+    int n = b1 - b0 + 1;
+    bandTiltDb[i] = tiltDb + 20.0f * log10f(FFT_SCALE) - 10.0f * log10f(static_cast<float>(n));
   }
 }
 
@@ -1038,7 +1047,10 @@ void audioDataCallback(const uint8_t *data, uint32_t len) {
   for (int i = 0; i < frames; ++i) {
     sampleRing[0][pos] = samples[i * 2];
     sampleRing[1][pos] = samples[i * 2 + 1];
-    pos = (pos + 1) % RING_FRAMES;
+    ++pos;
+    if (pos >= RING_FRAMES) {
+      pos = 0;
+    }
     if (frameCount < RING_FRAMES) {
       ++frameCount;
     }
@@ -1072,11 +1084,21 @@ bool copyLatestWindow() {
   }
 
   uint32_t start = (writePos + RING_FRAMES - FFT_SIZE) % RING_FRAMES;
-  uint32_t src = start;
-  for (int i = 0; i < FFT_SIZE; ++i) {
-    vReal[i] = static_cast<float>(sampleRing[0][src]);
-    vImag[i] = static_cast<float>(sampleRing[1][src]);
-    src = (src + 1) % RING_FRAMES;
+  uint32_t firstLen = min<uint32_t>(FFT_SIZE, RING_FRAMES - start);
+  uint32_t dst = 0;
+
+  for (uint32_t i = 0; i < firstLen; ++i) {
+    uint32_t src = start + i;
+    vReal[dst] = static_cast<float>(sampleRing[0][src]);
+    vImag[dst] = static_cast<float>(sampleRing[1][src]);
+    ++dst;
+  }
+
+  for (uint32_t i = firstLen; i < FFT_SIZE; ++i) {
+    uint32_t src = i - firstLen;
+    vReal[dst] = static_cast<float>(sampleRing[0][src]);
+    vImag[dst] = static_cast<float>(sampleRing[1][src]);
+    ++dst;
   }
 
   lastSnapshotWritePos = writePos;
@@ -1105,20 +1127,21 @@ void runFftFromSnapshot(float *outPowBands) {
   rightRms = sqrtf(static_cast<float>(rightAcc / FFT_SIZE));
   mean /= FFT_SIZE;
 
-  for (int i = 0; i < FFT_SIZE; ++i) {
-    vReal[i] -= mean;
+  for (int i = 0; i < (FFT_SIZE / 2); ++i) {
+    int j = FFT_SIZE - 1 - i;
+    float w = hammingWindow[i];
+    vReal[i] = (vReal[i] - mean) * w;
+    vReal[j] = (vReal[j] - mean) * w;
   }
 
-  FFT.windowing(vReal, FFT_SIZE, FFT_WIN_TYP_HAMMING, FFT_FORWARD, hammingWindow);
   FFT.compute(vReal, vImag, FFT_SIZE, FFT_FORWARD);
 
-  const float fftScaleSq = FFT_SCALE * FFT_SCALE;
   for (int i = 0; i < BANDS; ++i) {
     int b0 = bandBinStart[i];
     int b1 = bandBinEnd[i];
     float p = 0.0f;
     for (int k = b0; k <= b1; ++k) {
-      p += (vReal[k] * vReal[k] + vImag[k] * vImag[k]) * fftScaleSq;
+      p += vReal[k] * vReal[k] + vImag[k] * vImag[k];
     }
     outPowBands[i] = p;
   }
@@ -1256,10 +1279,8 @@ bool computeSpectrum() {
   runFftFromSnapshot(monoPow);
 
   for (int i = 0; i < BANDS; ++i) {
-    int n = bandBinEnd[i] - bandBinStart[i] + 1;
     float pwr = monoPow[i];
-    float rms = sqrtf(pwr / max(1, n));
-    float db = 20.0f * log10f(rms + 1e-12f) + bandTiltDb[i];
+    float db = 10.0f * log10f(pwr + 1e-24f) + bandTiltDb[i];
 
     float norm = constrain((db + 70.0f) / 65.0f, 0.0f, 1.0f);
     float target = norm * MAX_SEG;
@@ -1463,16 +1484,18 @@ void updateMetaDisplay(uint32_t nowMs) {
   memcpy(artistBuf, artistText, META_TEXT_MAX_LEN);
   portEXIT_CRITICAL(&metaMux);
 
-  std::string t = titleBuf[0] ? std::string(titleBuf) : std::string("-");
-  std::string a = artistBuf[0] ? std::string(artistBuf) : std::string("-");
+  const char *titleShown = titleBuf[0] ? titleBuf : "-";
+  const char *artistShown = artistBuf[0] ? artistBuf : "-";
 
   bool paused = (playState == ESP_AVRC_PLAYBACK_PAUSED) || (audioState != ESP_A2D_AUDIO_STATE_STARTED);
   bool stateChanged = (paused != lastPaused);
-  bool textChanged = (t != drawTitle) || (a != drawArtist);
+  bool textChanged = strcmp(titleShown, drawTitle.c_str()) != 0 || strcmp(artistShown, drawArtist.c_str()) != 0;
 
   if (textChanged) {
-    if (!metaPreheat.active || metaPreheat.title != t || metaPreheat.artist != a) {
-      beginMetaPreheat(t, a);
+    if (!metaPreheat.active ||
+        strcmp(titleShown, metaPreheat.titleRaw) != 0 ||
+        strcmp(artistShown, metaPreheat.artistRaw) != 0) {
+      beginMetaPreheat(titleShown, artistShown);
     }
   } else if (metaPreheat.active) {
     metaPreheat.active = false;
@@ -1603,13 +1626,11 @@ bool updateRamStatsIfNeeded(uint32_t nowMs) {
 }
 
 void updatePerformanceOverlay(uint32_t frameCount, uint32_t nowMs) {
-  if (!SHOW_PERF_OVERLAY) {
-    return;
-  }
-
   perfFrameCount += frameCount;
 
-  if (updateRamStatsIfNeeded(nowMs) || perfRamDirty) {
+  bool ramUpdated = updateRamStatsIfNeeded(nowMs);
+
+  if (SHOW_PERF_OVERLAY && (ramUpdated || perfRamDirty)) {
     drawRamOverlay();
     perfRamDirty = false;
   }
@@ -1621,7 +1642,8 @@ void updatePerformanceOverlay(uint32_t frameCount, uint32_t nowMs) {
   }
 
   uint32_t elapsed = nowMs - perfLastSampleMs;
-  if (elapsed < PERF_OVERLAY_INTERVAL_MS) {
+  uint32_t sampleIntervalMs = SHOW_PERF_OVERLAY ? PERF_OVERLAY_INTERVAL_MS : PERF_SERIAL_INTERVAL_MS;
+  if (elapsed < sampleIntervalMs) {
     return;
   }
 
@@ -1644,8 +1666,17 @@ void updatePerformanceOverlay(uint32_t frameCount, uint32_t nowMs) {
   perfSpiBytes = 0;
   perfLastSampleMs = nowMs;
 
-  drawFpsOverlay();
-  drawSpiOverlay();
+  if (SHOW_PERF_OVERLAY) {
+    drawFpsOverlay();
+    drawSpiOverlay();
+  } else {
+    Serial.printf("PERF FPS:%.1f RAM:%uk/%u%% LCD:%.1fKB/s\n",
+                  perfFps,
+                  static_cast<unsigned>(perfRamUsedKb),
+                  static_cast<unsigned>(perfRamUsedPercent),
+                  perfSpiKbps);
+    perfRamDirty = false;
+  }
 }
 
 // 低优先级任务封装
