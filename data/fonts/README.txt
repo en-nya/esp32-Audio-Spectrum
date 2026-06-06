@@ -81,6 +81,30 @@ UTF-8 编码支持
 统一按 SPACE_ADVANCE (6px) 处理，不进入缓存。
 
 
+字体许可
+--------
+
+本项目固件代码采用 AGPL-3.0 许可（见仓库根目录 LICENSE 文件）。
+以下字体文件以"单纯聚合"（mere aggregation）方式独立存放在 SD 卡中，
+属于独立作品，互不传染许可。
+
+- **Unifont 15.0.01** (16px)
+  许可：SIL Open Font License 1.1 或 GPLv2+（双许可）
+  来源：http://unifoundry.com/unifont/
+  说明：覆盖全部 Unicode BMP，适合多语言标题显示
+  字体与固件之间不构成衍生作品关系。
+
+- **Fusion Pixel** (12px)
+  许可：SIL Open Font License 1.1
+  来源：https://github.com/TakWolf/fusion-pixel-font
+  说明：开源泛中日韩像素字体（黑体风格），适合艺术家信息显示
+  作者：TakWolf (https://takwolf.com)
+  构建工具以 MIT 许可发布，字体本身以 OFL 1.1 发布。
+
+SIL OFL 1.1 明确允许字体嵌入软件分发，不要求使用该字体的软件也采用 OFL 许可。
+因此上述字体可与 AGPL-3.0 项目自由配合使用。
+
+
 推荐字体来源
 ------------
 

@@ -133,8 +133,16 @@ SD 卡根目录/
 ### 获取字体文件
 
 推荐字体来源：
-- **Unifont** (16px) — 覆盖完整 Unicode BMP，适合多语言曲目标题。从 [unifoundry.com](http://unifoundry.com/unifont/) 下载后使用工具转换为 BFN1 格式。
+- **Unifont** (16px) — 覆盖完整 Unicode BMP，适合多语言曲目标题。从 [unifoundry.com](http://unifoundry.com/unifont/) 下载后使用 `tool/ttf2bitmap.py` 转换为 BFN1 格式。
 - **Fusion Pixel** (12px) — 适合艺术家信息显示。
+
+使用 `tool/ttf2bitmap.py` 将 TTF/OTF 字体转换为 BFN1 格式：
+
+```bash
+python tool/ttf2bitmap.py
+# 弹出文件对话框 → 选择字体文件
+# 输入字号 → 输出到 bitmap_font/ 目录
+```
 
 > 如 SD 卡未插入或字体文件缺失，系统自动降级为 LovyanGFX 内置字体。
 
@@ -149,19 +157,26 @@ SD 卡根目录/
 ## 项目架构
 
 ```
-src/
-├── main.cpp              # 入口，setup()/loop()
-├── AppConfig.h            # 所有编译时常量（引脚、布局、FFT参数、颜色）
-├── AppState.h/cpp         # 全局共享状态声明与定义
-├── lgfx_config.h          # LovyanGFX 面板/总线/背光配置
-├── AudioInput.h/cpp       # A2DP 音频数据回调 → 环形缓冲区
-├── Spectrum.h/cpp         # FFT 计算、频段映射、加窗、峰值检测
-├── DisplayUI.h/cpp        # 频谱柱状图、VU 表、静态 UI、渐变着色
-├── MetaDisplay.h/cpp      # 曲目信息跑马灯滚动、字体预热、AVRCP 回调
-├── BitmapFont.h/cpp       # BFN1 位图字体加载/解码/渲染/缓存
-├── BluetoothControl.h/cpp # A2DP Sink 初始化、AVRCP 回调、音量持久化
-├── PerfOverlay.h/cpp      # FPS/RAM/SPI 吞吐量性能叠加层
-└── Scheduler.h/cpp        # 协作式轮询任务调度器
+├── src/
+│   ├── main.cpp              # 入口，setup()/loop()
+│   ├── AppConfig.h            # 所有编译时常量（引脚、布局、FFT参数、颜色）
+│   ├── AppState.h/cpp         # 全局共享状态声明与定义
+│   ├── lgfx_config.h          # LovyanGFX 面板/总线/背光配置
+│   ├── AudioInput.h/cpp       # A2DP 音频数据回调 → 环形缓冲区
+│   ├── Spectrum.h/cpp         # FFT 计算、频段映射、加窗、峰值检测
+│   ├── DisplayUI.h/cpp        # 频谱柱状图、VU 表、静态 UI、渐变着色
+│   ├── MetaDisplay.h/cpp      # 曲目信息跑马灯滚动、字体预热、AVRCP 回调
+│   ├── BitmapFont.h/cpp       # BFN1 位图字体加载/解码/渲染/缓存
+│   ├── BluetoothControl.h/cpp # A2DP Sink 初始化、AVRCP 回调、音量持久化
+│   ├── PerfOverlay.h/cpp      # FPS/RAM/SPI 吞吐量性能叠加层
+│   └── Scheduler.h/cpp        # 协作式轮询任务调度器
+├── tool/
+│   └── ttf2bitmap.py          # TTF/OTF 字体 → BFN1 格式转换器
+├── data/fonts/                # SD 卡字体文件存放说明
+├── LICENSE                    # AGPL 3.0 许可文本
+├── README.md                  # 项目说明（本文件）
+├── IO.md                      # 硬件引脚配置文档
+└── platformio.ini             # PlatformIO 构建配置
 ```
 
 ### 数据流
@@ -222,4 +237,18 @@ src/
 
 ## 许可
 
-待定。
+本项目代码采用 **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)** 许可。
+
+> 版权所有 (C) 2025 本项目的贡献者。
+> 本程序为自由软件：您可以根据自由软件基金会发布的 GNU Affero 通用公共许可证（版本 3 或其后续版本）的条款重新分发和/或修改它。
+
+### 字体许可
+
+本项目 SD 卡字体目录（`/font/`）中的字体文件为独立作品，不受 AGPL-3.0 约束。它们采用各自的开放许可：
+
+| 字体 | 许可 | 来源 |
+|------|------|------|
+| Unifont 15.0.01 | [SIL OFL 1.1](https://scripts.sil.org/OFL) / GPLv2+ (双许可) | [unifoundry.com](http://unifoundry.com/unifont/) |
+| Fusion Pixel | [SIL OFL 1.1](https://scripts.sil.org/OFL) | [github.com/TakWolf/fusion-pixel-font](https://github.com/TakWolf/fusion-pixel-font) |
+
+以上字体以二进制形式独立存放于 SD 卡，与固件构成"单纯聚合"（mere aggregation），互不传染许可。
