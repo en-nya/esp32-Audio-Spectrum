@@ -1,4 +1,3 @@
-// 管理歌曲信息预热、滚动状态和双行元数据显示。
 #include "MetaDisplay.h"
 
 #include <string.h>

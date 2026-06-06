@@ -1,4 +1,3 @@
-// 声明歌曲标题/歌手元数据、滚动字幕和文字 Sprite 管理接口。
 #pragma once
 #include "AppState.h"
 void resetTextPreheatLine(TextPreheatLine &line, const std::string &text);

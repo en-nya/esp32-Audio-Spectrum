@@ -1,4 +1,3 @@
-// 声明蓝牙连接、AVRCP 回调以及音量恢复/保存接口。
 #pragma once
 #include <Arduino.h>
 #include <esp_a2dp_api.h>

@@ -1,222 +1,180 @@
-# Hardware Pin Configuration
+# 硬件引脚配置
 
-Complete pin mapping and hardware connections for the ESP32 Glances Dashboard project.
+ESP32 蓝牙音频频谱分析仪项目的完整引脚映射与硬件连接说明。
 
-## Hardware Overview
+## 硬件概览
 
-- **MCU**: ESP32-WROOM-32E-N4
-- **Display**: ST7789 LCD (240×320 pixels)
-- **Touch Controller**: XPT2046 (resistive touch)
-- **Power**: 3.3V logic level
+- **主控**: DFRobot FireBeetle 2 ESP32-E (ESP32-WROOM-32E)
+- **显示屏**: ST7789 LCD (240×320 像素)
+- **触摸控制器**: XPT2046 — 未使用（硬件就绪，代码未实现）
+- **逻辑电平**: 3.3V
 
 ---
 
-## ESP32 Pin Mapping
+## ESP32 引脚映射
 
-### Display (ST7789 LCD)
+### 显示屏 (ST7789 LCD) — 已实现
 
-| Function | ESP32 GPIO | Pin Description |
-|----------|-----------|-----------------|
-| LCD_MOSI | GPIO13 | SPI MOSI (Master Out Slave In) |
-| LCD_SCLK | GPIO14 | SPI Clock |
-| LCD_CS   | GPIO15 | Chip Select (active low) |
-| LCD_DC   | GPIO2  | Data/Command select (RS) |
-| LCD_RST  | GPIO12 | Reset (active low) |
-| LCD_BL   | GPIO21 | Backlight control (PWM) |
+| 功能 | ESP32 GPIO | 说明 |
+|------|-----------|------|
+| LCD_MOSI | GPIO13 | SPI MOSI |
+| LCD_SCLK | GPIO14 | SPI 时钟 |
+| LCD_CS | GPIO15 | 片选 (低有效) |
+| LCD_DC | GPIO2 | 数据/命令选择 (RS) |
+| LCD_RST | GPIO12 | 复位 (低有效) |
+| LCD_BL | GPIO21 | 背光 PWM (1kHz, 通道 7) |
 
-**SPI Configuration**:
-- Baudrate: 80 MHz
-- Mode: 0 (CPOL=0, CPHA=0)
-- Bus: SPI1
+**SPI 配置**:
+- 主机: HSPI (SPI2)
+- 频率: 80 MHz
+- 模式: 0 (CPOL=0, CPHA=0)
+- DMA: 自动通道
+- 面板尺寸: 240×320，旋转 90° 使用 (320×240)
 
-### Touch Controller (XPT2046)
+### SD 卡 — 已实现（可选）
 
-| Function | ESP32 GPIO | Pin Description |
-|----------|-----------|-----------------|
+| 功能 | ESP32 GPIO | 说明 |
+|------|-----------|------|
+| SD_CS | GPIO5 | 片选 |
+| SD_SCLK | GPIO18 | SPI 时钟 |
+| SD_MISO | GPIO19 | SPI MISO（数据输入） |
+| SD_MOSI | GPIO23 | SPI MOSI（数据输出） |
+
+**SPI 配置**:
+- 主机: VSPI (SPI3)
+- 频率: 36 MHz
+- 用途: 加载位图字体文件
+
+### 触摸控制器 (XPT2046) — 未使用
+
+| 功能 | ESP32 GPIO | 说明 |
+|------|-----------|------|
 | RTP_MOSI | GPIO32 | SPI MOSI (DIN) |
 | RTP_MISO | GPIO39 | SPI MISO (DOUT) |
-| RTP_SCLK | GPIO25 | SPI Clock (DCLK) |
-| RTP_CS   | GPIO33 | Chip Select (active low) |
-| RTP_IRQ  | GPIO36 | Touch interrupt (PENIRQ) |
+| RTP_SCLK | GPIO25 | SPI 时钟 (DCLK) |
+| RTP_CS | GPIO33 | 片选 (低有效) |
+| RTP_IRQ | GPIO36 | 触摸中断 (PENIRQ) |
 
-**Touch Panel Connections**:
-- X+, Y+, X-, Y- connected to XPT2046 pins 2, 3, 4, 5
+SPI 频率: 2.5 MHz，IRQ 线需 10kΩ 上拉电阻。硬件已连接，固件中未启用。
 
-**SPI Configuration**:
-- Baudrate: 2.5 MHz
-- Pull-up resistor: 10kΩ on IRQ line
+### 其他外设 — 未实现
 
-### SD Card Interface (Optional)
-
-| Function | ESP32 GPIO | Pin Description |
-|----------|-----------|-----------------|
-| SD_CS    | GPIO5  | SD Card Chip Select |
-| SD_SCLK  | GPIO18 | SPI Clock |
-| SD_MISO  | GPIO19 | SPI MISO |
-| SD_MOSI  | GPIO23 | SPI MOSI |
-
-### Other Peripherals
-
-| Function | ESP32 GPIO | Pin Description |
-|----------|-----------|-----------------|
-| BOOT_BTN | GPIO0  | Boot button (brightness control) |
-| BAT_ADC  | GPIO34 | Battery voltage ADC |
-| AUDIO_IN | GPIO26 | Audio input |
-| AUDIO_EN | GPIO4  | Audio enable |
+| 功能 | ESP32 GPIO | 状态 | 说明 |
+|------|-----------|------|------|
+| BOOT_BTN | GPIO0 | 输入上拉，无处理逻辑 | 预留给亮度控制 |
+| BAT_ADC | GPIO34 | 未使用 | 电池电压 ADC（仅输入引脚） |
+| AUDIO_IN | GPIO26 | 未使用 | 模拟音频输入 |
+| AUDIO_EN | GPIO4 | 未使用 | 音频功放使能 |
 
 ---
 
-## Complete GPIO Summary
+## GPIO 汇总
 
-| GPIO | Function | Direction | Notes |
-|------|----------|-----------|-------|
-| GPIO0 | BOOT_BTN | Input | Boot button, pull-up, brightness control |
-| GPIO2 | LCD_DC | Output | LCD Data/Command select |
-| GPIO4 | AUDIO_EN | Output | Audio enable |
-| GPIO5 | SD_CS | Output | SD card chip select |
-| GPIO12 | LCD_RST | Output | LCD reset |
-| GPIO13 | LCD_MOSI | Output | LCD SPI MOSI |
-| GPIO14 | LCD_SCLK | Output | LCD SPI clock |
-| GPIO15 | LCD_CS | Output | LCD chip select |
-| GPIO16 | Reserved | - | Available for expansion |
-| GPIO17 | Reserved | - | Available for expansion |
-| GPIO18 | SD_SCLK | Output | SD card SPI clock |
-| GPIO19 | SD_MISO | Input | SD card SPI MISO |
-| GPIO21 | LCD_BL | Output | LCD backlight PWM |
-| GPIO22 | Reserved | - | Available for expansion |
-| GPIO23 | SD_MOSI | Output | SD card SPI MOSI |
-| GPIO25 | RTP_SCLK | Output | Touch SPI clock |
-| GPIO26 | AUDIO_IN | Input | Audio input |
-| GPIO27 | SPI_CS | Output | General SPI chip select |
-| GPIO32 | RTP_MOSI | Output | Touch SPI MOSI |
-| GPIO33 | RTP_CS | Output | Touch chip select |
-| GPIO34 | BAT_ADC | Input | Battery voltage ADC (input only) |
-| GPIO35 | Reserved | Input | Available (input only) |
-| GPIO36 | RTP_IRQ | Input | Touch interrupt (input only) |
-| GPIO39 | RTP_MISO | Input | Touch SPI MISO (input only) |
+| GPIO | 功能 | 方向 | 状态 | 备注 |
+|------|------|------|------|------|
+| GPIO0 | BOOT_BTN | 输入 | 未实现 | 内部上拉，启动模式选择 |
+| GPIO2 | LCD_DC | 输出 | 已实现 | LCD 数据/命令选择 |
+| GPIO4 | AUDIO_EN | 输出 | 未使用 | 音频功放使能 |
+| GPIO5 | SD_CS | 输出 | 已实现 | SD 卡片选 |
+| GPIO12 | LCD_RST | 输出 | 已实现 | LCD 复位 |
+| GPIO13 | LCD_MOSI | 输出 | 已实现 | LCD HSPI MOSI |
+| GPIO14 | LCD_SCLK | 输出 | 已实现 | LCD HSPI 时钟 |
+| GPIO15 | LCD_CS | 输出 | 已实现 | LCD 片选 |
+| GPIO16 | — | — | 可用 | 保留给扩展 |
+| GPIO17 | — | — | 可用 | 保留给扩展 |
+| GPIO18 | SD_SCLK | 输出 | 已实现 | SD VSPI 时钟 |
+| GPIO19 | SD_MISO | 输入 | 已实现 | SD VSPI 数据输入 |
+| GPIO21 | LCD_BL | 输出 | 已实现 | LCD 背光 PWM |
+| GPIO22 | — | — | 可用 | 保留给扩展 |
+| GPIO23 | SD_MOSI | 输出 | 已实现 | SD VSPI 数据输出 |
+| GPIO25 | RTP_SCLK | 输出 | 未使用 | 触摸 SPI 时钟 |
+| GPIO26 | AUDIO_IN | 输入 | 未使用 | 音频输入 |
+| GPIO27 | — | — | 可用 | 保留给扩展 |
+| GPIO32 | RTP_MOSI | 输出 | 未使用 | 触摸 SPI MOSI |
+| GPIO33 | RTP_CS | 输出 | 未使用 | 触摸片选 |
+| GPIO34 | BAT_ADC | 输入 | 未使用 | 电池电压 ADC（仅输入） |
+| GPIO35 | — | 输入 | 可用 | 仅输入引脚 |
+| GPIO36 | RTP_IRQ | 输入 | 未使用 | 触摸中断（仅输入） |
+| GPIO39 | RTP_MISO | 输入 | 未使用 | 触摸 SPI MISO（仅输入） |
 
-**Note**: GPIO34-39 are input-only pins and cannot be used as outputs.
-
----
-
-## Power Requirements
-
-### Power Supply
-- **Voltage**: 3.3V for all logic levels
-- **Current**: 200-300mA typical (varies with backlight brightness)
-- **Peak Current**: Up to 500mA during WiFi transmission
-
-### Decoupling Capacitors
-
-**ESP32 Module (U2)**:
-- C6: 10µF, ±10%, 25V (VCC3V3 to GND)
-- C5: 100nF, ±10%, 50V (VCC3V3 to GND)
-
-**XPT2046 Touch Controller (U4)**:
-- C12: 100nF, ±10%, 50V (VCC to GND)
-- C13: 100nF, ±10%, 50V (VREF/IOVDD to GND)
+> **注意**: GPIO34–39 为仅输入引脚，无内部上拉/下拉电阻。
 
 ---
 
-## Important Notes
+## SPI 总线分配
 
-### GPIO Restrictions
-- **GPIO34-39**: Input-only pins, no internal pull-up/pull-down resistors
-- **GPIO0**: Used for boot mode selection, pulled high by default
-- **GPIO12**: Boot voltage selection, avoid external pull-up during boot
-
-### SPI Bus Sharing
-- LCD uses SPI1 (high-speed, 80 MHz)
-- Touch controller uses separate SPI pins (2.5 MHz)
-- SD card shares pins with general SPI bus
-
-### Backlight Control
-- GPIO21 supports PWM for brightness control
-- PWM frequency: 1 kHz
-- Duty cycle: 0-100% (configurable in software)
+| 总线 | 用途 | 频率 | 引脚 |
+|------|------|------|------|
+| HSPI (SPI2) | ST7789 LCD | 80 MHz | MOSI=13, SCLK=14, CS=15, DC=2 |
+| VSPI (SPI3) | SD 卡 | 36 MHz | MOSI=23, MISO=19, SCLK=18, CS=5 |
+| 软件 SPI | XPT2046 触摸 | 2.5 MHz | MOSI=32, MISO=39, SCLK=25, CS=33 |
 
 ---
 
-## Wiring Tips
+## 引脚定义位置
 
-### Signal Integrity
-- Keep SPI traces short and direct
-- Use ground plane for noise reduction
-- Add 100nF decoupling capacitors close to IC power pins
+所有引脚定义集中在 [`src/AppConfig.h`](src/AppConfig.h) 和 [`src/lgfx_config.h`](src/lgfx_config.h)（C++ 头文件）。
 
-### Power Distribution
-- Use adequate wire gauge for power lines (minimum 22 AWG)
-- Connect all GND pins together (common ground)
-- Place bulk capacitor (10µF) near ESP32 module
+关键代码片段（`src/AppConfig.h`）：
 
-### Touch Screen
-- Ensure good contact between touch panel and XPT2046
-- 10kΩ pull-up resistor required on IRQ line
-- Shield touch traces from LCD noise if possible
-
----
-
-## Pin Configuration in Code
-
-The pin definitions are centralized in `lib/pins.py`:
-
-```python
-# LCD pins
-LCD_MOSI = 13
-LCD_SCLK = 14
-LCD_CS = 15
-LCD_DC = 2
-LCD_RST = 12
-LCD_BL = 21
-
-# Touch pins
-TOUCH_MOSI = 32
-TOUCH_MISO = 39
-TOUCH_SCLK = 25
-TOUCH_CS = 33
-TOUCH_IRQ = 36
-
-# Button
-BOOT_BUTTON = 0
+```cpp
+constexpr int BOOT_BTN = 0;
+constexpr int SD_CS = 5;
+constexpr int SD_SCLK = 18;
+constexpr int SD_MISO = 19;
+constexpr int SD_MOSI = 23;
 ```
 
----
-
-## Troubleshooting
-
-### Display Issues
-- **Blank screen**: Check LCD_BL (GPIO21) is high, verify power supply
-- **Garbled display**: Verify SPI connections, check baudrate setting
-- **No response**: Check LCD_CS and LCD_DC connections
-
-### Touch Issues
-- **No touch response**: Verify RTP_IRQ pull-up resistor (10kΩ)
-- **Inaccurate touch**: Calibrate touch controller, check X+/Y+/X-/Y- connections
-- **Intermittent touch**: Check for noise on touch lines, add shielding
-
-### Power Issues
-- **Random resets**: Add bulk capacitor (10µF+), check power supply current rating
-- **WiFi fails**: Ensure power supply can handle 500mA peaks
-- **Brown-out**: Use regulated 3.3V supply with low dropout
+`src/lgfx_config.h` 中配置 LCD SPI 引脚（`LGFX` 类）：
+- `pin_sclk = 14`
+- `pin_mosi = 13`
+- `pin_dc = 2`
+- `pin_cs = 15`
+- `pin_rst = 12`
+- `pin_bl = 21`
 
 ---
 
-## References
+## 扩展引脚
 
-- **ESP32 Datasheet**: [Espressif ESP32 Technical Reference](https://www.espressif.com/sites/default/files/documentation/esp32_datasheet_en.pdf)
-- **ST7789 Datasheet**: ST7789V LCD Controller
-- **XPT2046 Datasheet**: XPT2046 Touch Screen Controller
-- **Pin Definitions**: See `lib/pins.py` in project source code
+以下 GPIO 空闲可用：
+
+| GPIO | 类型 | 建议用途 |
+|------|------|----------|
+| GPIO16 | 输入/输出 | 旋转编码器、按键 |
+| GPIO17 | 输入/输出 | 旋转编码器、按键 |
+| GPIO22 | 输入/输出 | WS2812B LED、I2C SCL |
+| GPIO27 | 输入/输出 | I2S 数据、通用 IO |
+| GPIO35 | 仅输入 | 传感器输入 |
 
 ---
 
-## Board Compatibility
+## GPIO 注意事项
 
-This pin configuration is designed for the **ESP32-2432S028R** development board (also known as "Cheap Yellow Display" or CYD), which includes:
-- ESP32-WROOM-32E module
-- 2.8" ST7789 LCD (240×320)
-- XPT2046 resistive touch
-- SD card slot
-- Audio amplifier
+- **GPIO0**: 启动模式选择引脚，默认上拉。外接按键到 GND 时需注意启动时不要按下
+- **GPIO12**: 启动时影响 flash 电压选择，避免外部下拉
+- **GPIO34–39**: 仅输入，无内部上拉/下拉，ADC 输入需外部偏置
 
-For other ESP32 boards, adjust pin definitions in `lib/pins.py` to match your hardware.
+## 常见问题排查
+
+### 显示问题
+- **白屏**: 检查 LCD_BL (GPIO21) 是否输出 PWM，确认背光供电
+- **花屏**: 检查 SPI 连接（MOSI=13, SCLK=14），确认 80MHz 频率是否稳定
+- **无响应**: 检查 LCD_CS (GPIO15) 和 DC (GPIO2) 连接
+
+### SD 卡问题
+- **无法识别**: 检查 SD_CS (GPIO5)，确认卡已格式化为 FAT32
+- **字体加载失败**: 确认 `/font/` 目录存在且文件名正确，查看串口日志
+- **读取不稳定**: 尝试降低频率（当前 36MHz），检查 SPI 线长
+
+### 蓝牙问题
+- **无法发现设备**: 确认 ESP32 已上电且未处于 deep sleep
+- **连接断开**: 检查距离和遮挡，查看串口日志中的连接状态回调
+
+---
+
+## 参考资料
+
+- [ESP32 技术参考手册](https://www.espressif.com/sites/default/files/documentation/esp32_technical_reference_manual_cn.pdf)
+- [ST7789V 数据手册](https://newhavendisplay.com/content/datasheets/ST7789V.pdf)
+- [DFRobot FireBeetle 2 ESP32-E 文档](https://wiki.dfrobot.com/FireBeetle_Board_ESP32_E_SKU_DFR0654)

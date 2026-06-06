@@ -1,4 +1,3 @@
-// 定义跨模块共享的全局对象和运行状态。
 #include "AppState.h"
 
 static_assert(sizeof(BitmapFontHeader) == 20, "BitmapFontHeader size mismatch");

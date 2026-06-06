@@ -1,4 +1,3 @@
-// 采样并绘制 FPS、RAM 和 LCD SPI 吞吐性能信息。
 #include "PerfOverlay.h"
 
 #include "AppState.h"

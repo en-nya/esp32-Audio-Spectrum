@@ -1,4 +1,3 @@
-// 完成音频窗口拷贝、FFT 运算、频段能量映射和柱状响应更新。
 #include "Spectrum.h"
 
 #include <math.h>

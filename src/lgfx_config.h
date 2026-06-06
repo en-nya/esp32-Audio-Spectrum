@@ -1,4 +1,3 @@
-// 配置 LovyanGFX 使用的 ST7789 屏幕、SPI 总线和背光参数。
 #pragma once
 
 #include <LovyanGFX.hpp>

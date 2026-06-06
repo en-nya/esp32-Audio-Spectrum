@@ -1,4 +1,3 @@
-// 配置 A2DP/AVRCP 回调并处理蓝牙连接状态与音量持久化。
 #include "BluetoothControl.h"
 
 #include <BluetoothA2DPSink.h>

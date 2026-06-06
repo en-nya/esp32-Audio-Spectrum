@@ -1,4 +1,3 @@
-// 声明 FPS、RAM 和 LCD SPI 吞吐统计叠加层接口。
 #pragma once
 #include <Arduino.h>
 void perfCountPixels(uint32_t pixels);

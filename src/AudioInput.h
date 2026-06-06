@@ -1,4 +1,3 @@
-// 声明蓝牙音频输入回调和音频状态更新接口。
 #pragma once
 #include <Arduino.h>
 #include <esp_a2dp_api.h>
