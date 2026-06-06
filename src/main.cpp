@@ -107,6 +107,7 @@ constexpr uint16_t COLOR_PERF_TEXT = 0x9CF3;
 
 constexpr uint32_t META_PREHEAT_BUDGET_MS = 2;
 constexpr int META_PREHEAT_MAX_GLYPHS_PER_LOOP = 1;
+constexpr uint32_t LOW_PRIORITY_TIME_SLICE_MS = 2;
 constexpr bool SHOW_PERF_OVERLAY = true;
 constexpr uint32_t PERF_OVERLAY_INTERVAL_MS = 100;
 constexpr uint32_t PERF_RAM_INTERVAL_MS = 10000;
@@ -191,11 +192,21 @@ uint8_t savedA2dpVolume = DEFAULT_A2DP_VOLUME;
 uint8_t pendingSavedA2dpVolume = DEFAULT_A2DP_VOLUME;
 uint32_t a2dpConnectedAtMs = 0;
 uint32_t volumeChangedAtMs = 0;
+uint32_t schedulerPendingFrames = 0;
+uint8_t lowPriorityTaskCursor = 0;
 
 uint16_t meterGradient[METER_W];
 
 portMUX_TYPE audioMux = portMUX_INITIALIZER_UNLOCKED;
 portMUX_TYPE metaMux = portMUX_INITIALIZER_UNLOCKED;
+
+using SchedulerTaskFn = void (*)(uint32_t nowMs);
+
+struct SchedulerTask {
+  SchedulerTaskFn run;
+  uint32_t intervalMs;
+  uint32_t lastRunMs;
+};
 
 struct __attribute__((packed)) BitmapFontHeader {
   char magic[4];
@@ -1387,7 +1398,9 @@ void drawSpectrum() {
   updateMeterRow(R_METER_Y, rNow, rightMeterPrev);
 
   tft.endWrite();
+}
 
+void updateMetaDisplay(uint32_t nowMs) {
   std::string t;
   std::string a;
   portENTER_CRITICAL(&metaMux);
@@ -1398,8 +1411,6 @@ void drawSpectrum() {
   bool paused = (playState == ESP_AVRC_PLAYBACK_PAUSED) || (audioState != ESP_A2D_AUDIO_STATE_STARTED);
   bool stateChanged = (paused != lastPaused);
   bool textChanged = (t != drawTitle) || (a != drawArtist);
-
-  uint32_t nowMs = millis();
 
   if (textChanged) {
     if (!metaPreheat.active || metaPreheat.title != t || metaPreheat.artist != a) {
@@ -1532,16 +1543,12 @@ bool updateRamStatsIfNeeded(uint32_t nowMs) {
   return true;
 }
 
-void updatePerformanceOverlay(bool frameDrawn) {
+void updatePerformanceOverlay(uint32_t frameCount, uint32_t nowMs) {
   if (!SHOW_PERF_OVERLAY) {
     return;
   }
 
-  if (frameDrawn) {
-    ++perfFrameCount;
-  }
-
-  uint32_t nowMs = millis();
+  perfFrameCount += frameCount;
 
   if (updateRamStatsIfNeeded(nowMs) || perfRamDirty) {
     drawRamOverlay();
@@ -1580,6 +1587,52 @@ void updatePerformanceOverlay(bool frameDrawn) {
 
   drawFpsOverlay();
   drawSpiOverlay();
+}
+
+void taskRestoreA2dpVolume(uint32_t) {
+  restoreA2dpVolumeIfNeeded();
+}
+
+void taskSaveA2dpVolume(uint32_t) {
+  saveA2dpVolumeIfNeeded();
+}
+
+void taskUpdateMetaDisplay(uint32_t nowMs) {
+  updateMetaDisplay(nowMs);
+}
+
+void taskUpdatePerformanceOverlay(uint32_t nowMs) {
+  uint32_t frameCount = schedulerPendingFrames;
+  schedulerPendingFrames = 0;
+  updatePerformanceOverlay(frameCount, nowMs);
+}
+
+SchedulerTask lowPriorityTasks[] = {
+    {taskRestoreA2dpVolume, 50, 0},
+    {taskSaveA2dpVolume, 100, 0},
+    {taskUpdateMetaDisplay, 10, 0},
+    {taskUpdatePerformanceOverlay, PERF_OVERLAY_INTERVAL_MS, 0},
+};
+
+constexpr uint8_t LOW_PRIORITY_TASK_COUNT = sizeof(lowPriorityTasks) / sizeof(lowPriorityTasks[0]);
+
+void runLowPriorityTasks(uint32_t budgetMs) {
+  uint32_t startMs = millis();
+
+  for (uint8_t checked = 0; checked < LOW_PRIORITY_TASK_COUNT; ++checked) {
+    SchedulerTask &task = lowPriorityTasks[lowPriorityTaskCursor];
+    lowPriorityTaskCursor = (lowPriorityTaskCursor + 1) % LOW_PRIORITY_TASK_COUNT;
+
+    uint32_t nowMs = millis();
+    if (task.intervalMs == 0 || task.lastRunMs == 0 || (nowMs - task.lastRunMs) >= task.intervalMs) {
+      task.lastRunMs = nowMs;
+      task.run(nowMs);
+    }
+
+    if ((millis() - startMs) >= budgetMs) {
+      break;
+    }
+  }
 }
 
 void setup() {
@@ -1646,14 +1699,14 @@ void setup() {
 }
 
 void loop() {
-  restoreA2dpVolumeIfNeeded();
-  saveA2dpVolumeIfNeeded();
-
   bool spectrumUpdated = computeSpectrum();
 
-  drawSpectrum();
+  if (spectrumUpdated) {
+    drawSpectrum();
+    ++schedulerPendingFrames;
+  }
 
-  updatePerformanceOverlay(spectrumUpdated);
+  runLowPriorityTasks(LOW_PRIORITY_TIME_SLICE_MS);
 
   delay(0);
 }
