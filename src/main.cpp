@@ -10,6 +10,7 @@
 #include <string>
 #include "lgfx_config.h"
 
+// 引脚与屏幕参数
 constexpr int BOOT_BTN = 0;
 constexpr int SD_CS = 5;
 constexpr int SD_SCLK = 18;
@@ -23,6 +24,7 @@ constexpr int MARGIN_L = 16;
 constexpr int MARGIN_R = 16;
 constexpr int MARGIN_T = 16;
 
+// 频谱分析参数
 constexpr int FFT_SIZE = 2048;
 constexpr int BANDS = 32;
 constexpr int SAMPLE_RATE = 44100;
@@ -34,6 +36,7 @@ constexpr int RING_FRAMES = FFT_SIZE + SNAPSHOT_HOP;
 constexpr float HF_TILT_START_HZ = 1000.0f;
 constexpr float HF_TILT_DB_PER_OCT = 1.5f;
 
+// 频段中心频率
 static const float centers[BANDS] = {
     50.0f, 63.0f, 80.0f, 100.0f,
     125.0f, 160.0f, 200.0f, 250.0f,
@@ -45,6 +48,7 @@ static const float centers[BANDS] = {
     13400.0f, 14200.0f, 15000.0f, 16000.0f
 };
 
+// 频谱柱布局
 constexpr int DRAW_W = SCREEN_WIDTH - MARGIN_L - MARGIN_R;
 constexpr int BAR_W = 8;
 constexpr int BAR_GAP = 1;
@@ -58,6 +62,7 @@ constexpr int SEG_GAP = 1;
 constexpr int SEG_PITCH = SEG_H + SEG_GAP;
 constexpr int MAX_SEG = BAR_AREA_H / SEG_PITCH;
 
+// 电平表与歌曲信息布局
 constexpr int METER_W = DRAW_W;
 constexpr int L_METER_Y = 156;
 constexpr int R_METER_Y = 168;
@@ -68,6 +73,7 @@ constexpr int META_H = 16;
 constexpr char TITLE_FONT_BIN_PATH[] = "/font/unifont-15.0.01_16px.bin";
 constexpr char ARTIST_FONT_BIN_PATH[] = "/font/fusion-pixel_12px.bin";
 
+// 字体与滚动文字参数
 constexpr size_t FONT_CACHE_SLOTS = 48;
 constexpr size_t FONT_CACHE_MAX_BITMAP = 96;
 constexpr size_t FONT_MISSING_CACHE_SLOTS = 128;
@@ -77,19 +83,23 @@ constexpr int UNKNOWN_GLYPH_ADVANCE = 8;
 constexpr int TEXT_SCROLL_GAP = 10;
 constexpr uint16_t TEXT_RENDER_W = 1280;
 constexpr uint16_t TEXT_RENDER_H = 18;
+constexpr size_t META_TEXT_MAX_LEN = 128;
 constexpr uint32_t META_SCROLL_INTERVAL_MS = 40;
 constexpr uint32_t META_SCROLL_INTERVAL_DUAL_MS = 50;
 
+// 动画响应速度
 constexpr float PEAK_DROP_PER_FRAME = 0.5f;
 constexpr float ATTACK_PER_FRAME = 3.5f;
 constexpr float RELEASE_PER_FRAME = 1.1f;
 
+// 蓝牙音量保存参数
 constexpr uint8_t DEFAULT_A2DP_VOLUME = 100;
 constexpr uint8_t MIN_VALID_A2DP_VOLUME = 1;
 constexpr uint8_t MAX_VALID_A2DP_VOLUME = 127;
 constexpr uint32_t VOLUME_RESTORE_DELAY_MS = 1200;
 constexpr uint32_t VOLUME_SAVE_DEBOUNCE_MS = 800;
 
+// 颜色与性能显示参数
 constexpr uint16_t COLOR_BG = TFT_BLACK;
 constexpr uint16_t COLOR_BAR = 0x07E0;
 constexpr uint16_t COLOR_PEAK = TFT_RED;
@@ -125,19 +135,24 @@ constexpr float PERF_SPI_SMOOTHING = 0.35f;
 
 
 
+// 硬件与库对象
 LGFX tft;
 SPIClass sdSpi(VSPI);
 BluetoothA2DPSink a2dp_sink;
 ArduinoFFT<float> FFT;
 Preferences prefs;
 
+// FFT 缓冲区
 float vReal[FFT_SIZE];
 float vImag[FFT_SIZE];
 float hammingWindow[FFT_SIZE / 2];
 
-volatile int16_t sampleRing[2][RING_FRAMES];
+// 音频环形缓冲区
+int16_t sampleRing[2][RING_FRAMES];
 volatile uint32_t ringWritePos = 0;
 volatile uint32_t ringFrameCount = 0;
+uint32_t audioWritePos = 0;
+uint32_t audioFrameCount = 0;
 uint32_t lastSnapshotWritePos = 0;
 uint32_t perfRamLastSampleMs = 0;
 uint32_t perfRamUsedKb = 0;
@@ -147,11 +162,13 @@ uint32_t perfSpiBytes = 0;
 float perfSpiKbps = 0.0f;
 int16_t perfLastDrawnSpiKbps = -1;
 
+// 频谱和电平当前状态
 float barNow[BANDS];
 float peakNow[BANDS];
 int16_t prevSeg[BANDS];
 int16_t prevPeakSeg[BANDS];
 
+// 每个频段对应的 FFT bin
 int bandBinStart[BANDS];
 int bandBinEnd[BANDS];
 float bandTiltDb[BANDS];
@@ -163,13 +180,15 @@ float rightMeterSmoothed = 0.0f;
 float leftRms = 0.0f;
 float rightRms = 0.0f;
 
+// 播放状态与歌曲信息
 volatile esp_avrc_playback_stat_t playState = ESP_AVRC_PLAYBACK_PLAYING;
 volatile esp_a2d_audio_state_t audioState = ESP_A2D_AUDIO_STATE_STOPPED;
-std::string titleText = "-";
-std::string artistText = "-";
+char titleText[META_TEXT_MAX_LEN] = "-";
+char artistText[META_TEXT_MAX_LEN] = "-";
 std::string drawTitle = "";
 std::string drawArtist = "";
 
+// 字幕滚动状态
 int16_t titleScrollX = 0;
 int16_t artistScrollX = 0;
 int16_t titleWidthPx = 6;
@@ -181,10 +200,12 @@ bool titleLineDirty = true;
 bool artistLineDirty = true;
 bool dualScrollDrawTitleNext = true;
 
+// SD 字体加载状态
 bool sdOk = false;
 bool titleFontPresent = false;
 bool artistFontPresent = false;
 
+// 蓝牙连接与音量保存状态
 bool a2dpConnected = false;
 bool volumeRestorePending = false;
 bool volumeSavePending = false;
@@ -195,11 +216,14 @@ uint32_t volumeChangedAtMs = 0;
 uint32_t schedulerPendingFrames = 0;
 uint8_t lowPriorityTaskCursor = 0;
 
+// 左右声道电平颜色缓存
 uint16_t meterGradient[METER_W];
 
+// 中断共享数据保护锁
 portMUX_TYPE audioMux = portMUX_INITIALIZER_UNLOCKED;
 portMUX_TYPE metaMux = portMUX_INITIALIZER_UNLOCKED;
 
+// 低优先级任务调度结构
 using SchedulerTaskFn = void (*)(uint32_t nowMs);
 
 struct SchedulerTask {
@@ -208,6 +232,7 @@ struct SchedulerTask {
   uint32_t lastRunMs;
 };
 
+// 位图字体文件结构
 struct __attribute__((packed)) BitmapFontHeader {
   char magic[4];
   uint16_t version;
@@ -233,6 +258,7 @@ struct __attribute__((packed)) BitmapFontGlyph {
 static_assert(sizeof(BitmapFontHeader) == 20, "BitmapFontHeader size mismatch");
 static_assert(sizeof(BitmapFontGlyph) == 24, "BitmapFontGlyph size mismatch");
 
+// 字符缓存与字体状态
 struct CachedGlyph {
   bool valid;
   uint32_t codepoint;
@@ -259,6 +285,7 @@ struct BitmapFont {
 };
 
 
+// 歌曲信息文字缓存
 struct TextSpriteCache {
   std::string text;
   uint16_t color = COLOR_TEXT;
@@ -290,6 +317,7 @@ struct MetaPreheatState {
   TextPreheatLine artistLine;
 };
 
+// 字体与文字运行状态
 BitmapFont titleFont;
 BitmapFont artistFont;
 TextSpriteCache titleSprite;
@@ -298,12 +326,14 @@ LineCanvasCache titleLineCanvas;
 LineCanvasCache artistLineCanvas;
 Print *a2dpNullOutput = nullptr;
 MetaPreheatState metaPreheat;
+// 性能统计状态
 uint32_t perfFrameCount = 0;
 uint32_t perfLastSampleMs = 0;
 float perfFps = 0.0f;
 int16_t perfLastDrawnFps = -1;
 bool perfRamDirty = true;
 
+// 性能统计工具
 inline void perfCountPixels(uint32_t pixels) {
   if (SHOW_PERF_OVERLAY) {
     perfSpiBytes += pixels * 2;
@@ -339,6 +369,7 @@ void drawSpiOverlay() {
   perfCountRect(PERF_SPI_W, PERF_OVERLAY_H);
 }
 
+// 基础工具函数
 uint16_t gradColor(float t) {
   t = constrain(t, 0.0f, 1.0f);
   uint8_t r, g, b;
@@ -412,6 +443,7 @@ bool isUnicodeSpace(uint32_t cp) {
          (cp >= 0x2000 && cp <= 0x200A);
 }
 
+// 字体加载与查找
 bool loadBitmapFont(BitmapFont &font, const char *path) {
   font.ready = false;
   if (!sdOk) {
@@ -595,6 +627,7 @@ CachedGlyph *loadCachedGlyph(BitmapFont &font, uint32_t cp) {
   return &slot;
 }
 
+// UTF-8 解码与文字测量
 uint32_t decodeUtf8Next(const std::string &text, size_t &pos) {
   if (pos >= text.size()) {
     return 0;
@@ -690,6 +723,7 @@ int measureCodepointAdvance(BitmapFont &font, uint32_t cp) {
   return glyph ? glyph->glyph.advance : UNKNOWN_GLYPH_ADVANCE;
 }
 
+// 歌曲信息预热，分多次加载字形
 void resetTextPreheatLine(TextPreheatLine &line, const std::string &text) {
   line.text = text;
   line.pos = 0;
@@ -778,6 +812,7 @@ void processMetaPreheat(uint32_t nowMs) {
   }
 }
 
+// UTF-8 文字绘制
 void drawFallbackQuestionTo(LovyanGFX *target, int x, int topY, uint16_t color) {
   static const uint8_t rows[8] = {
       0b00111100,
@@ -957,6 +992,7 @@ void drawSpectrumBackground() {
   tft.endWrite();
 }
 
+// 频谱初始化
 void buildGradientCache() {
   for (int i = 0; i < METER_W; ++i) {
     meterGradient[i] = gradColor(static_cast<float>(i) / METER_W);
@@ -992,24 +1028,32 @@ void buildHammingWindow() {
   }
 }
 
+// 蓝牙音频数据写入环形缓冲区
 void audioDataCallback(const uint8_t *data, uint32_t len) {
   const int16_t *samples = reinterpret_cast<const int16_t *>(data);
   const int frames = len / 4;
+  uint32_t pos = audioWritePos;
+  uint32_t frameCount = audioFrameCount;
 
-  portENTER_CRITICAL_ISR(&audioMux);
   for (int i = 0; i < frames; ++i) {
-    uint32_t pos = ringWritePos;
     sampleRing[0][pos] = samples[i * 2];
     sampleRing[1][pos] = samples[i * 2 + 1];
-    ringWritePos = (pos + 1) % RING_FRAMES;
-    if (ringFrameCount < RING_FRAMES) {
-      ++ringFrameCount;
+    pos = (pos + 1) % RING_FRAMES;
+    if (frameCount < RING_FRAMES) {
+      ++frameCount;
     }
   }
+
+  audioWritePos = pos;
+  audioFrameCount = frameCount;
+  portENTER_CRITICAL_ISR(&audioMux);
+  ringWritePos = pos;
+  ringFrameCount = frameCount;
   portEXIT_CRITICAL_ISR(&audioMux);
 }
 
-bool claimLatestWindow(uint32_t &start) {
+// FFT 取样与计算
+bool copyLatestWindow() {
   uint32_t writePos = 0;
   uint32_t frameCount = 0;
 
@@ -1027,25 +1071,27 @@ bool claimLatestWindow(uint32_t &start) {
     return false;
   }
 
-  start = (writePos + RING_FRAMES - FFT_SIZE) % RING_FRAMES;
+  uint32_t start = (writePos + RING_FRAMES - FFT_SIZE) % RING_FRAMES;
+  uint32_t src = start;
+  for (int i = 0; i < FFT_SIZE; ++i) {
+    vReal[i] = static_cast<float>(sampleRing[0][src]);
+    vImag[i] = static_cast<float>(sampleRing[1][src]);
+    src = (src + 1) % RING_FRAMES;
+  }
+
   lastSnapshotWritePos = writePos;
   snapshotPrimed = true;
   return true;
 }
 
-void runFftFromRing(uint32_t start, float *outPowBands) {
+void runFftFromSnapshot(float *outPowBands) {
   double leftAcc = 0.0;
   double rightAcc = 0.0;
   float mean = 0.0f;
 
-  uint32_t src = start;
-
   for (int i = 0; i < FFT_SIZE; ++i) {
-    int16_t left = sampleRing[0][src];
-    int16_t right = sampleRing[1][src];
-
-    float leftNorm = static_cast<float>(left) * FFT_NORM;
-    float rightNorm = static_cast<float>(right) * FFT_NORM;
+    float leftNorm = vReal[i] * FFT_NORM;
+    float rightNorm = vImag[i] * FFT_NORM;
     float mono = 0.5f * (leftNorm + rightNorm);
 
     leftAcc += leftNorm * leftNorm;
@@ -1053,11 +1099,6 @@ void runFftFromRing(uint32_t start, float *outPowBands) {
     mean += mono;
     vReal[i] = mono;
     vImag[i] = 0.0f;
-
-    ++src;
-    if (src >= RING_FRAMES) {
-      src = 0;
-    }
   }
 
   leftRms = sqrtf(static_cast<float>(leftAcc / FFT_SIZE));
@@ -1084,6 +1125,7 @@ void runFftFromRing(uint32_t start, float *outPowBands) {
   }
 }
 
+// 蓝牙状态与音量回调
 void avrcConnectionCallback(bool) {}
 
 void a2dpAudioStateCallback(esp_a2d_audio_state_t state, void *) {
@@ -1117,6 +1159,7 @@ void avrcVolumeCallback(int volume) {
   volumeSavePending = true;
 }
 
+// 音量恢复与保存
 void restoreA2dpVolumeIfNeeded() {
   if (!a2dpConnected || !volumeRestorePending) {
     return;
@@ -1146,17 +1189,25 @@ void saveA2dpVolumeIfNeeded() {
   volumeSavePending = false;
 }
 
+void copyMetaText(char *dst, const char *src) {
+  strncpy(dst, src, META_TEXT_MAX_LEN - 1);
+  dst[META_TEXT_MAX_LEN - 1] = '\0';
+}
+
+// 歌曲信息回调
 void avrcMetadataCallback(uint8_t attr_id, const uint8_t *text) {
   if (!text) {
     return;
   }
 
-  std::string s(reinterpret_cast<const char *>(text));
+  char buf[META_TEXT_MAX_LEN];
+  copyMetaText(buf, reinterpret_cast<const char *>(text));
+
   portENTER_CRITICAL(&metaMux);
   if (attr_id == ESP_AVRC_MD_ATTR_TITLE) {
-    titleText = s;
+    memcpy(titleText, buf, META_TEXT_MAX_LEN);
   } else if (attr_id == ESP_AVRC_MD_ATTR_ARTIST) {
-    artistText = s;
+    memcpy(artistText, buf, META_TEXT_MAX_LEN);
   }
   portEXIT_CRITICAL(&metaMux);
 }
@@ -1165,6 +1216,7 @@ void applyTextFont() {
   tft.setTextSize(1.0f);
 }
 
+// 静态界面与绘制辅助
 void drawStaticUI() {
   tft.fillScreen(COLOR_BG);
   perfCountRect(SCREEN_WIDTH, SCREEN_HEIGHT);
@@ -1195,14 +1247,14 @@ void drawStaticUI() {
   perfCountRect(6, 8);
 }
 
+// 频谱数据更新
 bool computeSpectrum() {
-  uint32_t start = 0;
-  if (!claimLatestWindow(start)) {
+  if (!copyLatestWindow()) {
     return false;
   }
 
   float monoPow[BANDS];
-  runFftFromRing(start, monoPow);
+  runFftFromSnapshot(monoPow);
 
   for (int i = 0; i < BANDS; ++i) {
     int n = bandBinEnd[i] - bandBinStart[i] + 1;
@@ -1245,6 +1297,7 @@ bool computeSpectrum() {
   return true;
 }
 
+// 歌曲信息滚动绘制
 void drawMetaMarqueeLine(int y, const std::string &text, int16_t scrollX, uint16_t color, int16_t widthPx) {
   BitmapFont &font = (y == META_Y_TITLE) ? titleFont : artistFont;
   int lineHeight = bitmapFontLineHeight(font);
@@ -1325,6 +1378,7 @@ void drawMetaMarquee(uint16_t titleColor, uint16_t artistColor, bool drawTitleLi
   metaDirty = titleLineDirty || artistLineDirty;
 }
 
+// 频谱与电平绘制
 void updateMeterRow(int y, int nowValue, int &prevValue) {
   if (nowValue == prevValue) {
     return;
@@ -1400,13 +1454,18 @@ void drawSpectrum() {
   tft.endWrite();
 }
 
+// 歌曲信息刷新
 void updateMetaDisplay(uint32_t nowMs) {
-  std::string t;
-  std::string a;
+  char titleBuf[META_TEXT_MAX_LEN];
+  char artistBuf[META_TEXT_MAX_LEN];
+
   portENTER_CRITICAL(&metaMux);
-  t = titleText.empty() ? std::string("-") : titleText;
-  a = artistText.empty() ? std::string("-") : artistText;
+  memcpy(titleBuf, titleText, META_TEXT_MAX_LEN);
+  memcpy(artistBuf, artistText, META_TEXT_MAX_LEN);
   portEXIT_CRITICAL(&metaMux);
+
+  std::string t = titleBuf[0] ? std::string(titleBuf) : std::string("-");
+  std::string a = artistBuf[0] ? std::string(artistBuf) : std::string("-");
 
   bool paused = (playState == ESP_AVRC_PLAYBACK_PAUSED) || (audioState != ESP_A2D_AUDIO_STATE_STARTED);
   bool stateChanged = (paused != lastPaused);
@@ -1485,6 +1544,7 @@ void updateMetaDisplay(uint32_t nowMs) {
   }
 }
 
+// 性能叠加层
 void drawFpsOverlay() {
   int16_t shownFps = static_cast<int16_t>(perfFps + 0.5f);
   if (shownFps == perfLastDrawnFps) {
@@ -1589,6 +1649,7 @@ void updatePerformanceOverlay(uint32_t frameCount, uint32_t nowMs) {
   drawSpiOverlay();
 }
 
+// 低优先级任务封装
 void taskRestoreA2dpVolume(uint32_t) {
   restoreA2dpVolumeIfNeeded();
 }
@@ -1607,6 +1668,7 @@ void taskUpdatePerformanceOverlay(uint32_t nowMs) {
   updatePerformanceOverlay(frameCount, nowMs);
 }
 
+// 分时执行低优先级任务，避免主循环被一次拖慢
 SchedulerTask lowPriorityTasks[] = {
     {taskRestoreA2dpVolume, 50, 0},
     {taskSaveA2dpVolume, 100, 0},
@@ -1635,6 +1697,7 @@ void runLowPriorityTasks(uint32_t budgetMs) {
   }
 }
 
+// 初始化硬件、字体、绘图缓存和蓝牙音频
 void setup() {
   Serial.begin(115200);
   pinMode(BOOT_BTN, INPUT_PULLUP);
@@ -1698,6 +1761,7 @@ void setup() {
   a2dp_sink.start("ESP32-Spectrum");
 }
 
+// 主循环：有新音频窗口才重绘频谱，其余任务按时间片处理
 void loop() {
   bool spectrumUpdated = computeSpectrum();
 
