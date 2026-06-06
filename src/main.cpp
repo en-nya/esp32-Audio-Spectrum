@@ -1032,6 +1032,8 @@ void buildHammingWindow() {
 void audioDataCallback(const uint8_t *data, uint32_t len) {
   const int16_t *samples = reinterpret_cast<const int16_t *>(data);
   const int frames = len / 4;
+
+  portENTER_CRITICAL_ISR(&audioMux);
   uint32_t pos = audioWritePos;
   uint32_t frameCount = audioFrameCount;
 
@@ -1046,7 +1048,6 @@ void audioDataCallback(const uint8_t *data, uint32_t len) {
 
   audioWritePos = pos;
   audioFrameCount = frameCount;
-  portENTER_CRITICAL_ISR(&audioMux);
   ringWritePos = pos;
   ringFrameCount = frameCount;
   portEXIT_CRITICAL_ISR(&audioMux);
@@ -1056,27 +1057,28 @@ void audioDataCallback(const uint8_t *data, uint32_t len) {
 bool copyLatestWindow() {
   uint32_t writePos = 0;
   uint32_t frameCount = 0;
+  bool copied = false;
 
   portENTER_CRITICAL(&audioMux);
   writePos = ringWritePos;
   frameCount = ringFrameCount;
+  if (frameCount >= FFT_SIZE) {
+    uint32_t advanced = snapshotPrimed ? (writePos + RING_FRAMES - lastSnapshotWritePos) % RING_FRAMES : FFT_SIZE;
+    if (!snapshotPrimed || advanced >= SNAPSHOT_HOP) {
+      uint32_t start = (writePos + RING_FRAMES - FFT_SIZE) % RING_FRAMES;
+      uint32_t src = start;
+      for (int i = 0; i < FFT_SIZE; ++i) {
+        vReal[i] = static_cast<float>(sampleRing[0][src]);
+        vImag[i] = static_cast<float>(sampleRing[1][src]);
+        src = (src + 1) % RING_FRAMES;
+      }
+      copied = true;
+    }
+  }
   portEXIT_CRITICAL(&audioMux);
 
-  if (frameCount < FFT_SIZE) {
+  if (!copied) {
     return false;
-  }
-
-  uint32_t advanced = snapshotPrimed ? (writePos + RING_FRAMES - lastSnapshotWritePos) % RING_FRAMES : FFT_SIZE;
-  if (snapshotPrimed && advanced < SNAPSHOT_HOP) {
-    return false;
-  }
-
-  uint32_t start = (writePos + RING_FRAMES - FFT_SIZE) % RING_FRAMES;
-  uint32_t src = start;
-  for (int i = 0; i < FFT_SIZE; ++i) {
-    vReal[i] = static_cast<float>(sampleRing[0][src]);
-    vImag[i] = static_cast<float>(sampleRing[1][src]);
-    src = (src + 1) % RING_FRAMES;
   }
 
   lastSnapshotWritePos = writePos;
@@ -1085,8 +1087,8 @@ bool copyLatestWindow() {
 }
 
 void runFftFromSnapshot(float *outPowBands) {
-  double leftAcc = 0.0;
-  double rightAcc = 0.0;
+  float leftAcc = 0.0;
+  float rightAcc = 0.0;
   float mean = 0.0f;
 
   for (int i = 0; i < FFT_SIZE; ++i) {
