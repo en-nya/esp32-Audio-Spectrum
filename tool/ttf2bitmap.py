@@ -1,5 +1,5 @@
 # ESP32 Audio Spectrum Analyzer - TTF to BFN1 bitmap font converter
-# Copyright (C) 2025  The Project Contributors
+# Copyright (C) 2026  The Project Contributors
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by

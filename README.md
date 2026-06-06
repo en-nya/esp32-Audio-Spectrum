@@ -239,7 +239,7 @@ python tool/ttf2bitmap.py
 
 本项目代码采用 **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)** 许可。
 
-> 版权所有 (C) 2025 本项目的贡献者。
+> 版权所有 (C) 2026 本项目的贡献者。
 > 本程序为自由软件：您可以根据自由软件基金会发布的 GNU Affero 通用公共许可证（版本 3 或其后续版本）的条款重新分发和/或修改它。
 
 ### 字体许可
