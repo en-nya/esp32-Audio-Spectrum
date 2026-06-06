@@ -1,3 +1,4 @@
+// 声明跨模块共享的运行状态、硬件对象和数据结构。
 #pragma once
 
 #include <Arduino.h>

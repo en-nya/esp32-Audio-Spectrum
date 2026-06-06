@@ -1,3 +1,4 @@
+// 绘制静态网格、频谱柱、电平表和屏幕颜色渐变。
 #include "DisplayUI.h"
 
 #include <math.h>

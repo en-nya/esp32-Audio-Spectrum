@@ -1,3 +1,4 @@
+// 从 SD 字体文件读取字形并提供 UTF-8 文本测量与绘制。
 #include "BitmapFont.h"
 
 #include <math.h>

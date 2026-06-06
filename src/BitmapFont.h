@@ -1,3 +1,4 @@
+// 声明位图字体加载、字形缓存、UTF-8 解码和文本绘制接口。
 #pragma once
 #include "AppState.h"
 bool readExact(File &file, void *dst, size_t size);

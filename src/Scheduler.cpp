@@ -1,3 +1,4 @@
+// 按时间片轮询执行音量、元数据和性能统计等低优先级任务。
 #include "Scheduler.h"
 
 #include "AppState.h"

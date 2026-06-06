@@ -1,3 +1,4 @@
+// 声明静态界面、频谱柱、电平表和颜色渐变绘制接口。
 #pragma once
 #include <Arduino.h>
 uint16_t gradColor(float t);

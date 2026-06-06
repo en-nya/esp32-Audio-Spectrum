@@ -1,3 +1,4 @@
+// 应用入口，负责初始化各模块并驱动主循环。
 #include <Arduino.h>
 #include <SPI.h>
 #include <SD.h>

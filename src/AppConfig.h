@@ -1,3 +1,4 @@
+// 集中管理硬件引脚、屏幕布局、频谱、颜色和性能统计配置。
 #pragma once
 
 #include <Arduino.h>

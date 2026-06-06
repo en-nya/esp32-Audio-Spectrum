@@ -1,3 +1,4 @@
+// 接收 A2DP PCM 数据并写入频谱分析用环形缓冲区。
 #include "AudioInput.h"
 
 #include "AppState.h"
