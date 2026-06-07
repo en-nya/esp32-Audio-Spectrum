@@ -88,8 +88,8 @@ constexpr int ARTIST_SCROLL_ENTRY_DELAY_PX = 16;
 constexpr uint16_t TEXT_RENDER_W = 1280;
 constexpr uint16_t TEXT_RENDER_H = 18;
 constexpr size_t META_TEXT_MAX_LEN = 128;
-constexpr uint32_t META_SCROLL_INTERVAL_MS = 10;
-constexpr uint32_t META_SCROLL_INTERVAL_DUAL_MS = 30;
+constexpr uint32_t META_SCROLL_INTERVAL_MS = 40;
+constexpr uint32_t META_SCROLL_INTERVAL_DUAL_MS = 60;
 
 constexpr float PEAK_DROP_PER_FRAME = 0.5f;
 constexpr float ATTACK_PER_FRAME = 3.5f;
