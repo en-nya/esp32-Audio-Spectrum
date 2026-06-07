@@ -23,6 +23,8 @@ int textTopOffset();
 int bitmapFontLineHeight(BitmapFont &font);
 bool loadBitmapFont(BitmapFont &font, const char *path);
 uint32_t decodeUtf8Next(const std::string &text, size_t &pos);
+bool isUnicodeSpace(uint32_t cp);
+CachedGlyph *loadCachedGlyph(BitmapFont &font, uint32_t cp);
 void warmTextGlyphCache(BitmapFont &font, const std::string &text);
 int measureUtf8Text(BitmapFont &font, const std::string &text);
 int measureCodepointAdvance(BitmapFont &font, uint32_t cp);

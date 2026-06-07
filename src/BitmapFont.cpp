@@ -103,6 +103,7 @@ bool loadBitmapFont(BitmapFont &font, const char *path) {
 
   for (size_t i = 0; i < FONT_BMP_PAGE_CACHE_SLOTS; ++i) {
     font.bmpPageCache[i].valid = false;
+    font.bmpPageCache[i].page = 0;
     font.bmpPageCache[i].start = 0;
     font.bmpPageCache[i].end = 0;
   }
@@ -144,9 +145,10 @@ bool getBmpPageRange(BitmapFont &font, uint32_t cp, uint32_t &lo, uint32_t &hi) 
   }
 
   uint32_t page = cp >> 8;
-  FontPageRange &range = font.bmpPageCache[page];
+  size_t slotIndex = page % FONT_BMP_PAGE_CACHE_SLOTS;
+  FontPageRange &range = font.bmpPageCache[slotIndex];
 
-  if (!range.valid) {
+  if (!range.valid || range.page != page) {
     uint32_t startCp = page << 8;
     uint32_t endCp = startCp + 0x100;
 
@@ -157,6 +159,7 @@ bool getBmpPageRange(BitmapFont &font, uint32_t cp, uint32_t &lo, uint32_t &hi) 
       return false;
     }
 
+    range.page = page;
     range.valid = true;
   }
 
@@ -219,12 +222,14 @@ CachedGlyph *loadCachedGlyph(BitmapFont &font, uint32_t cp) {
     return nullptr;
   }
 
+  // 1. 检查RAM缓存
   for (size_t i = 0; i < FONT_CACHE_SLOTS; ++i) {
     if (font.glyphCache[i].valid && font.glyphCache[i].codepoint == cp) {
       return &font.glyphCache[i];
     }
   }
 
+  // 2. 从SD卡加载
   BitmapFontGlyph glyph;
   if (!findGlyphRecord(font, cp, glyph)) {
     rememberMissingGlyph(font, cp);

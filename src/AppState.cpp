@@ -99,6 +99,7 @@ uint8_t savedA2dpVolume = DEFAULT_A2DP_VOLUME;
 uint8_t pendingSavedA2dpVolume = DEFAULT_A2DP_VOLUME;
 uint32_t a2dpConnectedAtMs = 0;
 uint32_t volumeChangedAtMs = 0;
+bool perfOverlayEnabled = true;
 uint32_t schedulerPendingFrames = 0;
 uint8_t lowPriorityTaskCursor = 0;
 

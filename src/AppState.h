@@ -91,6 +91,7 @@ extern uint8_t savedA2dpVolume;
 extern uint8_t pendingSavedA2dpVolume;
 extern uint32_t a2dpConnectedAtMs;
 extern uint32_t volumeChangedAtMs;
+extern bool perfOverlayEnabled;
 extern uint32_t schedulerPendingFrames;
 extern uint8_t lowPriorityTaskCursor;
 extern uint16_t meterGradient[METER_W];
@@ -134,10 +135,11 @@ struct CachedGlyph {
   uint8_t bitmap[FONT_CACHE_MAX_BITMAP];
 };
 
-constexpr size_t FONT_BMP_PAGE_CACHE_SLOTS = 256;
+constexpr size_t FONT_BMP_PAGE_CACHE_SLOTS = 32;
 
 struct FontPageRange {
   bool valid;
+  uint32_t page;
   uint32_t start;
   uint32_t end;
 };

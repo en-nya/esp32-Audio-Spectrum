@@ -22,7 +22,7 @@
 
 // 性能统计工具
 void perfCountPixels(uint32_t pixels) {
-  if (SHOW_PERF_OVERLAY) {
+  if (perfOverlayEnabled) {
     perfSpiBytes += pixels * 2;
   }
 }
@@ -120,7 +120,7 @@ void updatePerformanceOverlay(uint32_t frameCount, uint32_t nowMs) {
 
   bool ramUpdated = updateRamStatsIfNeeded(nowMs);
 
-  if (SHOW_PERF_OVERLAY && (ramUpdated || perfRamDirty)) {
+  if (perfOverlayEnabled && (ramUpdated || perfRamDirty)) {
     drawRamOverlay();
     perfRamDirty = false;
   }
@@ -132,7 +132,7 @@ void updatePerformanceOverlay(uint32_t frameCount, uint32_t nowMs) {
   }
 
   uint32_t elapsed = nowMs - perfLastSampleMs;
-  uint32_t sampleIntervalMs = SHOW_PERF_OVERLAY ? PERF_OVERLAY_INTERVAL_MS : PERF_SERIAL_INTERVAL_MS;
+  uint32_t sampleIntervalMs = perfOverlayEnabled ? PERF_OVERLAY_INTERVAL_MS : PERF_SERIAL_INTERVAL_MS;
   if (elapsed < sampleIntervalMs) {
     return;
   }
@@ -156,10 +156,12 @@ void updatePerformanceOverlay(uint32_t frameCount, uint32_t nowMs) {
   perfSpiBytes = 0;
   perfLastSampleMs = nowMs;
 
-  if (SHOW_PERF_OVERLAY) {
+  if (perfOverlayEnabled) {
     drawFpsOverlay();
     drawSpiOverlay();
   } else {
+    // 关闭时不累积 SPI 计数，避免下次打开时出现不准确读数
+    perfSpiBytes = 0;
     Serial.printf("PERF FPS:%.1f RAM:%uk/%u%% LCD:%.1fKB/s\n",
                   perfFps,
                   static_cast<unsigned>(perfRamUsedKb),

@@ -78,8 +78,8 @@ constexpr char TITLE_FONT_BIN_PATH[] = "/font/unifont-15.0.01_16px.bin";
 constexpr char ARTIST_FONT_BIN_PATH[] = "/font/fusion-pixel_12px.bin";
 
 constexpr size_t FONT_CACHE_SLOTS = 48;
-constexpr size_t FONT_CACHE_MAX_BITMAP = 96;
-constexpr size_t FONT_MISSING_CACHE_SLOTS = 128;
+constexpr size_t FONT_CACHE_MAX_BITMAP = 128;
+constexpr size_t FONT_MISSING_CACHE_SLOTS = 64;
 constexpr int SPACE_ADVANCE = 6;
 constexpr int TEXT_PAD_X = 2;
 constexpr int UNKNOWN_GLYPH_ADVANCE = 8;
@@ -119,7 +119,7 @@ constexpr uint16_t COLOR_PERF_TEXT = 0x9CF3;
 constexpr uint32_t META_PREHEAT_BUDGET_MS = 2;
 constexpr int META_PREHEAT_MAX_GLYPHS_PER_LOOP = 1;
 constexpr uint32_t LOW_PRIORITY_TIME_SLICE_MS = 2;
-constexpr bool SHOW_PERF_OVERLAY = true;
+// SHOW_PERF_OVERLAY 已改为运行时变量 perfOverlayEnabled（见 AppState.h）
 constexpr uint32_t PERF_OVERLAY_INTERVAL_MS = 200;
 constexpr uint32_t PERF_SERIAL_INTERVAL_MS = 1000;
 constexpr uint32_t PERF_RAM_INTERVAL_MS = 5000;
@@ -134,3 +134,35 @@ constexpr int PERF_RAM_W = 84;
 constexpr int PERF_SPI_X = PERF_RAM_X + PERF_RAM_W;
 constexpr int PERF_SPI_W = SCREEN_WIDTH - PERF_SPI_X;
 constexpr float PERF_SPI_SMOOTHING = 0.35f;
+
+// 触摸 (XPT2046)
+constexpr int TP_CS = 33;
+constexpr int TP_SCLK = 25;
+constexpr int TP_MOSI = 32;
+constexpr int TP_MISO = 39;
+constexpr int TP_IRQ = 36;
+constexpr uint32_t TP_SPI_FREQ = 2500000;
+constexpr uint32_t TP_SAMPLE_INTERVAL_MS = 20;
+
+// 触摸校准
+constexpr int TP_CAL_POINTS = 6;        // 四角 + 双随机
+constexpr int TP_CAL_TARGET_R = 6;
+constexpr int TP_CAL_SETTLE_MS = 100;
+constexpr int TP_CAL_SAMPLES = 8;
+constexpr char TP_CAL_NVS_KEY[] = "tp_cal";
+constexpr int TP_CAL_CORNER_MARGIN_X = 30;
+constexpr int TP_CAL_CORNER_MARGIN_Y = 45;
+constexpr int TP_CAL_RANDOM_MARGIN_X = 48;
+constexpr int TP_CAL_RANDOM_TOP = 64;
+constexpr int TP_CAL_RANDOM_BOTTOM = SCREEN_HEIGHT - 56;
+constexpr int TP_CAL_RANDOM_MIN_DIST2 = 50 * 50;
+
+// 菜单
+constexpr uint32_t MENU_LONG_PRESS_MS = 3000;
+constexpr int MENU_ITEM_H = 32;
+constexpr int MENU_ITEM_PAD = 4;
+constexpr int MENU_TOP = 40;
+constexpr int MENU_LEFT = 16;
+constexpr int MENU_WIDTH = SCREEN_WIDTH - MENU_LEFT * 2;
+constexpr int MENU_SLIDER_H = 20;
+constexpr int MENU_SLIDER_KNOB_W = 10;

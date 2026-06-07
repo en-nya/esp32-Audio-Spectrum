@@ -28,6 +28,77 @@
 #include "MetaDisplay.h"
 #include "BluetoothControl.h"
 #include "Scheduler.h"
+#include "TouchInput.h"
+#include "MenuSystem.h"
+
+// ---- 亮度回调 ----
+
+static void applyBrightness(uint8_t val) {
+  tft.setBrightness(val);
+}
+
+// ---- BOOT 按钮 ----
+
+static bool   bootLastStable = true;
+static bool   bootDebounced = true;
+static uint32_t bootChangeMs = 0;
+static uint32_t bootPressStartMs = 0;
+static bool   bootLongPressHandled = false;
+
+static constexpr uint32_t BOOT_DEBOUNCE_MS = 30;
+
+static bool readBootButton() {
+  bool raw = digitalRead(BOOT_BTN);   // INPUT_PULLUP: LOW = pressed
+  uint32_t nowMs = millis();
+
+  if (raw != bootLastStable) {
+    bootLastStable = raw;
+    bootChangeMs = nowMs;
+  }
+
+  if (nowMs - bootChangeMs >= BOOT_DEBOUNCE_MS) {
+    bootDebounced = raw;
+  }
+
+  return bootDebounced;
+}
+
+static void handleBootButton() {
+  bool released = readBootButton();
+  bool pressed = !released;
+  uint32_t nowMs = millis();
+
+  if (pressed) {
+    if (bootPressStartMs == 0) {
+      bootPressStartMs = nowMs;
+      bootLongPressHandled = false;
+      return;
+    }
+
+    if (!bootLongPressHandled && (nowMs - bootPressStartMs) >= MENU_LONG_PRESS_MS) {
+      handleMenuBootLongPress();
+      bootLongPressHandled = true;
+    }
+    return;
+  }
+
+  if (bootPressStartMs == 0) {
+    return;
+  }
+
+  uint32_t duration = nowMs - bootPressStartMs;
+  bool longPressHandled = bootLongPressHandled;
+  bootPressStartMs = 0;
+  bootLongPressHandled = false;
+
+  if (duration < BOOT_DEBOUNCE_MS || longPressHandled) {
+    return;
+  }
+
+  handleMenuBootShortPress();
+}
+
+// ---- setup / loop ----
 
 void setup() {
   Serial.begin(115200);
@@ -81,14 +152,28 @@ void setup() {
   }
 
   initBluetoothAudio();
+  initTouch();
+  initMenu();
+
+  // 注入亮度回调
+  menuApplyBrightness = applyBrightness;
+  loadMenuSettings();
 }
 
 void loop() {
-  bool spectrumUpdated = computeSpectrum();
+  handleBootButton();
 
-  if (spectrumUpdated) {
-    drawSpectrum();
-    ++schedulerPendingFrames;
+  MenuState menuState = getMenuState();
+
+  if (menuState == MENU_CLOSED) {
+    bool spectrumUpdated = computeSpectrum();
+
+    if (spectrumUpdated) {
+      drawSpectrum();
+      ++schedulerPendingFrames;
+    }
+  } else {
+    updateMenu();
   }
 
   runLowPriorityTasks(LOW_PRIORITY_TIME_SLICE_MS);

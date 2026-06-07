@@ -22,6 +22,7 @@
 #include "BluetoothControl.h"
 #include "MetaDisplay.h"
 #include "PerfOverlay.h"
+#include "MenuSystem.h"
 
 // 低优先级任务封装
 void taskRestoreA2dpVolume(uint32_t) {
@@ -33,10 +34,18 @@ void taskSaveA2dpVolume(uint32_t) {
 }
 
 void taskUpdateMetaDisplay(uint32_t nowMs) {
+  if (getMenuState() != MENU_CLOSED) return;
   updateMetaDisplay(nowMs);
 }
 
 void taskUpdatePerformanceOverlay(uint32_t nowMs) {
+  if (getMenuState() != MENU_CLOSED) {
+    schedulerPendingFrames = 0;
+    perfFrameCount = 0;
+    perfSpiBytes = 0;
+    perfLastSampleMs = nowMs;
+    return;
+  }
   uint32_t frameCount = schedulerPendingFrames;
   schedulerPendingFrames = 0;
   updatePerformanceOverlay(frameCount, nowMs);
