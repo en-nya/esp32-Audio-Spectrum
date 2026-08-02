@@ -28,6 +28,7 @@
 #include "MetaDisplay.h"
 #include "BluetoothControl.h"
 #include "Scheduler.h"
+#include "ColorThemes.h"
 #include "TouchInput.h"
 #include "MenuSystem.h"
 
@@ -115,6 +116,7 @@ void setup() {
   tft.setRotation(1);
   tft.setBrightness(255);
   tft.fillScreen(COLOR_BG);
+  setColorTheme(0);  // 默认主题，loadMenuSettings()会覆盖
   tft.setTextDatum(lgfx::v1::textdatum_t::top_left);
 
   sdSpi.begin(SD_SCLK, SD_MISO, SD_MOSI, SD_CS);

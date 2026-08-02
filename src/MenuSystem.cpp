@@ -22,6 +22,7 @@
 #include "DisplayUI.h"
 #include "BitmapFont.h"
 #include "PerfOverlay.h"
+#include "ColorThemes.h"
 #include <esp_system.h>
 
 void (*menuApplyBrightness)(uint8_t) = nullptr;
@@ -73,23 +74,23 @@ static int menuTextY(int itemY) {
 
 // ---- 配色 ----
 
-static constexpr uint16_t C_BG       = 0x0000;
-static constexpr uint16_t C_BG_ALT   = 0x0841;
-static constexpr uint16_t C_PANEL    = 0x10A2;
-static constexpr uint16_t C_PANEL_2  = 0x18C3;
-static constexpr uint16_t C_TITLE    = 0xFFFF;
-static constexpr uint16_t C_TEXT     = 0xD69A;
-static constexpr uint16_t C_DIM      = 0x738E;
-static constexpr uint16_t C_ACCENT   = 0x2D92;
-static constexpr uint16_t C_ACCENT_2 = 0x7E97;
-static constexpr uint16_t C_WARN     = 0xFBE0;
-static constexpr uint16_t C_HL_BG    = 0x2D92;
-static constexpr uint16_t C_HL_EDGE  = 0x7E97;
-static constexpr uint16_t C_HL_TEXT  = 0x0000;
-static constexpr uint16_t C_DIVIDER  = 0x2104;
-static constexpr uint16_t C_SLIDER_TRACK = 0x2104;
-static constexpr uint16_t C_SLIDER_FILL  = 0x0442;
-static constexpr uint16_t C_SLIDER_KNOB  = 0xFFFF;
+#define C_BG getMenuTheme().bg
+#define C_BG_ALT getMenuTheme().bgAlt
+#define C_PANEL getMenuTheme().panel
+#define C_PANEL_2 getMenuTheme().panel2
+#define C_TITLE getMenuTheme().title
+#define C_TEXT getMenuTheme().text
+#define C_DIM getMenuTheme().dim
+#define C_ACCENT getMenuTheme().accent
+#define C_ACCENT_2 getMenuTheme().accent2
+#define C_WARN getMenuTheme().warn
+#define C_HL_BG getMenuTheme().hlBg
+#define C_HL_EDGE getMenuTheme().hlEdge
+#define C_HL_TEXT getMenuTheme().hlText
+#define C_DIVIDER getMenuTheme().divider
+#define C_SLIDER_TRACK getMenuTheme().sliderTrack
+#define C_SLIDER_FILL getMenuTheme().sliderFill
+#define C_SLIDER_KNOB getMenuTheme().sliderKnob
 static constexpr uint16_t C_CAL_POINT = 0xF800;
 static constexpr uint16_t C_CAL_DONE  = 0x07E0;
 static constexpr uint16_t C_CAL_WAIT  = 0x7BEF;
@@ -136,26 +137,34 @@ static void buildCalibrationTargets();
 static void resetMenuTouchState(bool consumeTouch);
 static void saveMenuSettingsIfNeeded();
 static void markMenuSettingsDirty();
-static void actionTheme0() {}
-static void actionTheme1() {}
+static void actionTheme0() { setColorTheme(0); buildGradientCache(); markMenuSettingsDirty(); }
+static void actionTheme1() { setColorTheme(1); buildGradientCache(); markMenuSettingsDirty(); }
+static void actionTheme2() { setColorTheme(2); buildGradientCache(); markMenuSettingsDirty(); }
+static void actionTheme3() { setColorTheme(3); buildGradientCache(); markMenuSettingsDirty(); }
+static void actionTheme4() { setColorTheme(4); buildGradientCache(); markMenuSettingsDirty(); }
+static void actionTheme5() { setColorTheme(5); buildGradientCache(); markMenuSettingsDirty(); }
 
 static const MenuItem mainItems[] = {
   { "配色方案",   "Color Theme",    MENU_SUBMENU, nullptr, 0, 0, nullptr, 1 },
-  { "亮度",   "Brightness",     MENU_SLIDER,  &brightness, 1, 255, nullptr, 0 },
+  { "亮度",       "Brightness",     MENU_SLIDER,  &brightness, 1, 255, nullptr, 0 },
   { "性能叠加层", "Perf Overlay",   MENU_TOGGLE,  &perfOverlayEnabled, 0, 0, nullptr, 0 },
-  { "触摸写字板", "Touch Pad",      MENU_ACTION,  nullptr, 0, 0, actionCalibrate, 0 },
+  { "屏幕校准",   "Calibrate",      MENU_ACTION,  nullptr, 0, 0, actionCalibrate, 0 },
   { "退出菜单",   "Exit",           MENU_ACTION,  nullptr, 0, 0, actionExit, 0 },
 };
 
 static const MenuItem themeItems[] = {
-  { "经典翠绿", "Classic Green", MENU_ACTION, nullptr, 0, 0, actionTheme0, 0 },
-  { "琥珀暖光", "Amber Warm",    MENU_ACTION, nullptr, 0, 0, actionTheme1, 0 },
-  { "返回",     "Back",          MENU_ACTION, nullptr, 0, 0, actionBack, 0 },
+  { "德古拉夜曲", "Dracula",        MENU_ACTION, nullptr, 0, 0, actionTheme0, 0 },
+  { "北境之光",   "Nord",           MENU_ACTION, nullptr, 0, 0, actionTheme1, 0 },
+  { "东京夜语",   "Tokyo Night",    MENU_ACTION, nullptr, 0, 0, actionTheme2, 0 },
+  { "暖棕复古",   "Gruvbox",        MENU_ACTION, nullptr, 0, 0, actionTheme3, 0 },
+  { "日落余晖",   "Solarized",      MENU_ACTION, nullptr, 0, 0, actionTheme4, 0 },
+  { "拿铁柔和",   "Catppuccin",     MENU_ACTION, nullptr, 0, 0, actionTheme5, 0 },
+  { "返回",       "Back",           MENU_ACTION, nullptr, 0, 0, actionBack, 0 },
 };
 
 static const MenuPage pages[] = {
   { "系统菜单", "MENU",        mainItems,  5, 0xFF },
-  { "配色方案", "Color Theme", themeItems, 3, 0 },
+  { "配色方案", "Color Theme", themeItems, 7, 0 },
 };
 
 static const uint8_t PAGE_COUNT = sizeof(pages) / sizeof(pages[0]);
@@ -464,6 +473,7 @@ static void saveMenuSettingsIfNeeded() {
 
   prefs.putUChar("ui_brightness", brightness);
   prefs.putBool("perf_ovl", perfOverlayEnabled);
+  prefs.putUChar("color_theme", getCurrentThemeIndex());
   menuSettingsDirty = false;
 }
 
@@ -890,6 +900,9 @@ void loadMenuSettings() {
     brightness = 1;
   }
   perfOverlayEnabled = prefs.getBool("perf_ovl", true);
+  uint8_t savedTheme = prefs.getUChar("color_theme", 0);
+  if (savedTheme >= COLOR_THEME_COUNT) savedTheme = 0;
+  setColorTheme(savedTheme);
   menuSettingsDirty = false;
   menuSettingsLoaded = true;
 
@@ -1043,9 +1056,8 @@ void handleMenuBootShortPress() {
 }
 
 void handleMenuBootLongPress() {
-  if (menuState == MENU_OPEN) {
-    enterCalibration();
-  }
+  // 长按功能已移除，所有操作通过菜单项完成
+  // Long press removed for better UX - all actions via menu items
 }
 
 MenuState getMenuState() { return menuState; }

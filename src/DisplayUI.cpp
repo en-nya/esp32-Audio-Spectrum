@@ -22,27 +22,14 @@
 #include "AppState.h"
 #include "PerfOverlay.h"
 #include "BitmapFont.h"
+#include "ColorThemes.h"
 
 // 基础工具函数
-uint16_t gradColor(float t) {
+uint16_t lerpColor565(uint16_t c1, uint16_t c2, float t) {
   t = constrain(t, 0.0f, 1.0f);
-  uint8_t r, g, b;
-  if (t < 0.33f) {
-    float k = t / 0.33f;
-    r = static_cast<uint8_t>(k * 180);
-    g = 255;
-    b = 0;
-  } else if (t < 0.66f) {
-    float k = (t - 0.33f) / 0.33f;
-    r = 180 + static_cast<uint8_t>(k * 75);
-    g = 255 - static_cast<uint8_t>(k * 80);
-    b = 0;
-  } else {
-    float k = (t - 0.66f) / 0.34f;
-    r = 255;
-    g = 175 - static_cast<uint8_t>(k * 150);
-    b = 0;
-  }
+  uint8_t r1 = (c1 >> 11) << 3, g1 = ((c1 >> 5) & 0x3F) << 2, b1 = (c1 & 0x1F) << 3;
+  uint8_t r2 = (c2 >> 11) << 3, g2 = ((c2 >> 5) & 0x3F) << 2, b2 = (c2 & 0x1F) << 3;
+  uint8_t r = r1 + (r2 - r1) * t, g = g1 + (g2 - g1) * t, b = b1 + (b2 - b1) * t;
   return tft.color565(r, g, b);
 }
 
@@ -62,16 +49,17 @@ bool isTenDbSeg(int seg) {
 }
 
 uint16_t spectrumCellBgColor(int seg) {
-  return isTenDbSeg(seg) ? COLOR_SPECTRUM_CELL_10DB : COLOR_SPECTRUM_CELL;
+  const SpectrumTheme& theme = getSpectrumTheme();
+  return isTenDbSeg(seg) ? theme.cell10db : theme.cell;
 }
 
 uint16_t spectrumCellColor(int seg, int barSeg, int peakSeg) {
   if (peakSeg > 0 && seg == peakSeg) {
-    return COLOR_PEAK;
+    return getSpectrumTheme().peak;
   }
 
   if (seg <= barSeg) {
-    return COLOR_BAR;
+    return getSpectrumTheme().bar;
   }
 
   return spectrumCellBgColor(seg);
@@ -94,31 +82,32 @@ void drawSpectrumBackground() {
 
 // 频谱初始化
 void buildGradientCache() {
+  const SpectrumTheme& theme = getSpectrumTheme();
   for (int i = 0; i < METER_W; ++i) {
-    meterGradient[i] = gradColor(static_cast<float>(i) / METER_W);
+    meterGradient[i] = lerpColor565(theme.bar, theme.peak, static_cast<float>(i) / METER_W);
   }
 }
 
 // 静态界面与绘制辅助
 void drawStaticUI() {
-  tft.fillScreen(COLOR_BG);
+  tft.fillScreen(getSpectrumTheme().bg);
   perfCountRect(SCREEN_WIDTH, SCREEN_HEIGHT);
 
   drawSpectrumBackground();
 
-  tft.drawFastHLine(MARGIN_L, BAR_BASE_Y + 1, DRAW_W, COLOR_GRID_LIGHT);
+  tft.drawFastHLine(MARGIN_L, BAR_BASE_Y + 1, DRAW_W, getSpectrumTheme().gridLight);
   perfCountRect(DRAW_W, 1);
 
-  tft.drawFastHLine(MARGIN_L, BAR_BASE_Y + 2, DRAW_W, COLOR_GRID_DARK);
+  tft.drawFastHLine(MARGIN_L, BAR_BASE_Y + 2, DRAW_W, getSpectrumTheme().gridDark);
   perfCountRect(DRAW_W, 1);
 
-  tft.drawRect(MARGIN_L, L_METER_Y, METER_W, 6, COLOR_METER_FRAME);
+  tft.drawRect(MARGIN_L, L_METER_Y, METER_W, 6, getSpectrumTheme().meterFrame);
   perfCountPixels(METER_W * 2 + 6 * 2 - 4);
 
-  tft.drawRect(MARGIN_L, R_METER_Y, METER_W, 6, COLOR_METER_FRAME);
+  tft.drawRect(MARGIN_L, R_METER_Y, METER_W, 6, getSpectrumTheme().meterFrame);
   perfCountPixels(METER_W * 2 + 6 * 2 - 4);
 
-  tft.setTextColor(COLOR_TEXT, COLOR_BG);
+  tft.setTextColor(getSpectrumTheme().text, getSpectrumTheme().bg);
   tft.setTextSize(1);
 
   tft.setCursor(MARGIN_L - 10, L_METER_Y + 1);
@@ -142,7 +131,7 @@ void updateMeterRow(int y, int nowValue, int &prevValue) {
       perfCountRect(1, 4);
     }
   } else {
-    tft.fillRect(MARGIN_L + 1 + nowValue, y + 1, prevValue - nowValue, 4, COLOR_BG);
+    tft.fillRect(MARGIN_L + 1 + nowValue, y + 1, prevValue - nowValue, 4, getSpectrumTheme().bg);
     perfCountRect(prevValue - nowValue, 4);
   }
 

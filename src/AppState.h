@@ -135,7 +135,7 @@ struct CachedGlyph {
   uint8_t bitmap[FONT_CACHE_MAX_BITMAP];
 };
 
-constexpr size_t FONT_BMP_PAGE_CACHE_SLOTS = 32;
+constexpr size_t FONT_BMP_PAGE_CACHE_SLOTS = 64;
 
 struct FontPageRange {
   bool valid;

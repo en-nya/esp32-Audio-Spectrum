@@ -53,8 +53,7 @@ constexpr float centers[BANDS] = {
     2000.0f, 2500.0f, 3150.0f, 4000.0f,
     5000.0f, 6300.0f, 8000.0f, 9000.0f,
     10000.0f, 10800.0f, 11600.0f, 12500.0f,
-    13400.0f, 14200.0f, 15000.0f, 16000.0f
-};
+    13400.0f, 14200.0f, 15000.0f, 16000.0f};
 
 constexpr int DRAW_W = SCREEN_WIDTH - MARGIN_L - MARGIN_R;
 constexpr int BAR_W = 8;
@@ -145,7 +144,7 @@ constexpr uint32_t TP_SPI_FREQ = 2500000;
 constexpr uint32_t TP_SAMPLE_INTERVAL_MS = 20;
 
 // 触摸校准
-constexpr int TP_CAL_POINTS = 6;        // 四角 + 双随机
+constexpr int TP_CAL_POINTS = 6; // 四角 + 双随机
 constexpr int TP_CAL_TARGET_R = 6;
 constexpr int TP_CAL_SETTLE_MS = 100;
 constexpr int TP_CAL_SAMPLES = 8;

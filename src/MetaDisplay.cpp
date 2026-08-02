@@ -124,6 +124,7 @@ void ensureTextSprite(BitmapFont &font, TextSpriteCache &cache, const std::strin
   cache.ready = false;
   cache.text = text;
   cache.color = color;
+  warmTextGlyphCache(font, text);
   cache.width = max(1, measureUtf8Text(font, text));
   cache.baseline = textTopOffset();
   int spriteWidth = min<int>(TEXT_RENDER_W, max(METER_W + TEXT_PAD_X * 2, cache.width + TEXT_PAD_X * 2));
